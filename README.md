@@ -31,7 +31,8 @@
 - [6. Scribal Physics & Dual-Ductus Kinematics: Medieval Quill vs. Modern Cursive Ribbon](#6-scribal-physics--dual-ductus-kinematics-medieval-quill-vs-modern-cursive-ribbon)
 - [7. Dual-Engine Ductus & DINOv2 (16-D PCA) Archetype Induction](#7-dual-engine-ductus--dinov2-16-d-pca-archetype-induction)
 - [8. Unsupervised Archetype Induction & Popperian Falsification (Proposition 4)](#8-unsupervised-archetype-induction--popperian-falsification-proposition-4)
-- [9. Corpus Scale & Information-Theoretic Diagnostics Benchmark](#9-corpus-scale--information-theoretic-diagnostics-benchmark)
+- [9. Live Corpus Statistics, Diagnostics & Scientific Roadmap](#9-live-corpus-statistics-diagnostics--roadmap)
+  - [9.C Scientific & Engineering Roadmap](#c-scientific--engineering-roadmap)
 - [10. Extending the Laboratory to New Manuscripts & Writing Systems](#10-extending-the-laboratory-to-new-manuscripts--writing-systems)
 - [11. Installation, CLI & Quickstart](#11-installation-cli--quickstart)
 - [12. Repository Architecture & 4-Tier Data Lifecycle](#12-repository-architecture--4-tier-data-lifecycle)
@@ -338,11 +339,19 @@ Measured directly on the 11-page HD batch (`164.3 s` total on 2 gentle workers f
 | **Full Codex Seraphinianus (`371` Pages, `352` with text)** | `63,999` words (local PDF plates) | **~1.8 – 2.3 h** (local 4-worker) / **~30 min** (16-vCPU VM) |
 | **Both Complete Codices (`596` Pages, `101,600` Words)** | Full end-to-end regeneration + DINOv2 catalogues | **~2.8 – 3.7 h** (local 4-worker) / **~50 min** (16-vCPU VM) |
 
-### C. Roadmap
+### C. Scientific & Engineering Roadmap
 
-1. **Full-Page Emergent Retro-Transcription**: Reconstruct complete manuscript folios in-place by rendering each word/glyph's canonical medoid (`G01..Gnn`) at its exact physical millimeter coordinates `(x_mm, y_mm, w_mm, h_mm)` for full-page generative comparison against the raw scan.
-2. **Closed-Loop Kinematic Word Re-Segmentation**: Couple low-recall / high-stroke-count ductus residuals back into word lattice cutting to split rare fused cursive compounds automatically.
-3. **Full 596-Page Codex Regeneration**: Reprocess all `225` Voynich HD folios and `371` Seraphinianus pages under the Biomechanical Millimeter Quill-Bernoulli pipeline.
+#### Completed Milestones (`humanist_quill_mm_v4`)
+- [x] **100% Physical Millimeter Calibration (`MetricScaleCalibration`)**: DPI-invariant thresholds across Voynich (`225 mm`), *Codex Seraphinianus* (`350 mm`), and BnF Gallica (`280 mm`).
+- [x] **Unified Generative Typewriter + Closed-Loop Ductus Word Re-Segmentation**: Loop-stratified `24×24` sprite induction + Viterbi MDL decoding coupled with `refine_glyph_slices_with_ductus` (automatic re-cutting of wide 4-stroke-saturated compounds).
+- [x] **Historical Humanist Cursive & Strict Left-to-Right Ribbon Physics**: Counter-clockwise (`CCW`) loops, unbroken upward-left `[n]` finials, straight-stem 2-phase gallows, and 4-point Cubic Bézier fitting on Voynich; strict `x_start <= x_end` progression + detached diacritics on *Codex Seraphinianus*.
+- [x] **Closed-Loop Paleographic Judge & Five-Scribe Forensics**: Multi-scribe benchmark & `--autotune` self-calibration (`scripts/autotune_ductus_loop.py`), Layfield-Davis (2026) Singulion ordering, and Lisa Fagin Davis (2022) 5-Scribe registry + forensic `[n]`/`[k]`/`[f]`/`bridge-gallows` profiler.
+
+#### Next Horizons
+- [ ] **1. Full-Page Generative Retro-Transcription Overlay**: Reconstruct complete manuscript folios in-place by rendering every word's induced canonical medoids (`G01..G_K`) at their exact physical millimeter coordinates `(x_mm, y_mm, w_mm, h_mm)` for side-by-side full-page generative residual inspection against the raw scan.
+- [ ] **2. Unsupervised Five-Scribe Hand Clustering & Intra-Folio Shift Detection**: Run unsupervised clustering over `extract_davis_scribal_forensics` vectors per folio/paragraph to independently test Davis's 5-hand boundaries and automatically pinpoint intra-page hand transitions (such as `f115r` line 12).
+- [ ] **3. Differentiable Joint Bézier-Sprite End-to-End Refinement**: Jointly optimize Cubic Bézier control points $(P_0..P_3, p(s))$ and canonical archetype sprites via differentiable rasterization across all 596 pages.
+- [ ] **4. Cross-Codex Undeciphered Script Expansion**: Apply the zero-label pipeline to external historical ciphers and undeciphered corpora (*Copiale Cipher*, *Rohonc Codex*, *Borgia/Vat. Lat.* humanist ciphers) as out-of-distribution paleographic controls.
 
 ---
 
@@ -427,13 +436,12 @@ python scripts/build_dynamic_grand_explorer.py
 
 ### D. Complete Documentation Guide (`docs/`)
 
-Every model equation, paleographic reference, and operational workflow is documented without overlap across three dedicated files in [`docs/`](docs/):
+All model equations, paleographic syntheses, and operational workflows are consolidated into **two clean, non-overlapping documents** under [`docs/`](docs/):
 
 | Document | Scope & Contents |
 | :--- | :--- |
-| **[`docs/PALEOGRAPHIC_CLUES_AND_DUCTUS_GUIDE.md`](docs/PALEOGRAPHIC_CLUES_AND_DUCTUS_GUIDE.md)** | **Complete v4 Model Specification**: Metric `mm`/`dmm` calibration, hysteresis & hole recovery, `GenerativeTypewriterDecomposer` + closed-loop word recutting, Voynich Italian Humanist Cursive vs. Seraphinianus Left-to-Right laws, 4-pt Cubic Bézier fitting, Paleographic Judge equations, and Lisa Fagin Davis 5-Scribe forensic tells. |
-| **[`docs/PALEOGRAPHY_SYNTHESIS_REPORT.md`](docs/PALEOGRAPHY_SYNTHESIS_REPORT.md)** | **Scientific & Paleographic Research Synthesis**: Epistemic critique of EVA circularity, grounding in Lisa Fagin Davis (2022) & Layfield-Davis (2026) Singulions, and comparative diagnostics between Voynich, *Codex Seraphinianus*, and synthetic baselines. |
-| **[`docs/PROJECT_STATUS_REPORT.md`](docs/PROJECT_STATUS_REPORT.md)** | **Architecture, Module Inventory & Operations Guide**: Package-by-package map of `src/voynich_ductus/`, fast selective vs. full-codex CLI workflows, and 4-tier data lifecycle. |
+| **[`docs/PALEOGRAPHIC_CLUES_AND_DUCTUS_GUIDE.md`](docs/PALEOGRAPHIC_CLUES_AND_DUCTUS_GUIDE.md)** | **Unified Paleographic Synthesis & Complete `v4` Model Specification**: Epistemic critique of EVA circularity, grounding in Lisa Fagin Davis (2022) 5 Scribes & Layfield-Davis (2026) Singulions, metric `mm`/`dmm` calibration, `GenerativeTypewriterDecomposer` + closed-loop word recutting, Voynich Italian Humanist Cursive vs. Seraphinianus Left-to-Right laws, 4-pt Cubic Bézier fitting, Paleographic Judge equations, and comparative diagnostics. |
+| **[`docs/PROJECT_STATUS_REPORT.md`](docs/PROJECT_STATUS_REPORT.md)** | **Architecture, Module Inventory & Operations Guide**: Package-by-package map of `src/voynich_ductus/`, fast selective (`--pages`) vs. full-codex CLI workflows, `--autotune` calibration, and 4-tier data lifecycle. |
 
 ---
 
@@ -446,9 +454,8 @@ VoynichDuctus/
 ├── pyproject.toml                   # Package configuration & entry points
 ├── docs/
 │   ├── images/                      # High-resolution screenshots of the Grand Glyph Explorer UI
-│   ├── PALEOGRAPHIC_CLUES_AND_DUCTUS_GUIDE.md  # Complete reference of physical, topological & kinematic laws
-│   ├── PALEOGRAPHY_SYNTHESIS_REPORT.md         # Comparative scientific synthesis (Voynich vs. Seraphinianus)
-│   └── PROJECT_STATUS_REPORT.md                # Subsystem diagnostics, SIFT/RANSAC & cloud batch metrics
+│   ├── PALEOGRAPHIC_CLUES_AND_DUCTUS_GUIDE.md  # Unified paleographic synthesis & complete v4 model specification
+│   └── PROJECT_STATUS_REPORT.md                # Architecture, module inventory & CLI operations guide
 ├── data/
 │   ├── raw/                         # TIER 1: Immutable Raw Inputs (Scans & Rosetta XML annotations)
 │   ├── intermediate/                # TIER 2: Neural checkpoints (.pt), SIFT/RANSAC matrices & diagnostics

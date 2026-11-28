@@ -7,13 +7,13 @@
 
 ## 1. Documentation Map (Where to Find Everything)
 
-To avoid scattered or overlapping notes, all project documentation lives in four clearly scoped files:
+To avoid scattered or overlapping files, all project documentation is consolidated into three complementary documents (plus `AGENTS.md`):
 
 | File | Audience & Exact Purpose |
 | :--- | :--- |
-| [`../README.md`](../README.md) | **Main Entry Point & Visual Tour**: Overview of the laboratory, screenshots of the 4-panel `grand_glyph_explorer.html` UI, live auto-synchronized corpus & `BenchmarkSuite` tables, quickstart, and Python API examples. |
-| [`PALEOGRAPHIC_CLUES_AND_DUCTUS_GUIDE.md`](PALEOGRAPHIC_CLUES_AND_DUCTUS_GUIDE.md) | **Complete Mathematical & Paleographic Model Specification (`v4`)**: Exact millimeter calibration constants, hysteresis binarization, `GenerativeTypewriterDecomposer` + closed-loop word recutting, Voynich Humanist Cursive vs. Seraphinianus Left-to-Right laws, Cubic Bézier fitting, Paleographic Judge equations, and Davis 5-Scribe forensic metrics. |
-| [`PALEOGRAPHY_SYNTHESIS_REPORT.md`](PALEOGRAPHY_SYNTHESIS_REPORT.md) | **Scientific & Paleographic Research Synthesis**: Epistemic critique of EVA circularity, grounding in Lisa Fagin Davis (2022) & Layfield-Davis (2026), and comparative analysis of Voynich vs. *Codex Seraphinianus* & adversarial baselines. |
+| [`../README.md`](../README.md) | **Main Entry Point, Visual Tour, Live Stats & Roadmap**: Overview of the laboratory, screenshots of the 4-panel `grand_glyph_explorer.html` UI, live auto-synchronized corpus & `BenchmarkSuite` tables, **Scientific & Engineering Roadmap**, quickstart, and Python API examples. |
+| [`PALEOGRAPHIC_CLUES_AND_DUCTUS_GUIDE.md`](PALEOGRAPHIC_CLUES_AND_DUCTUS_GUIDE.md) | **Unified Paleographic Synthesis & Complete `v4` Model Specification**: Epistemic critique of EVA circularity, grounding in Lisa Fagin Davis (2022) 5 Scribes & Layfield-Davis (2026) Singulions, millimeter calibration, `GenerativeTypewriterDecomposer` + closed-loop word recutting, Voynich Humanist Cursive vs. Seraphinianus Left-to-Right laws, 4-pt Cubic Bézier fitting, Paleographic Judge equations, and comparative diagnostics. |
+| [`PROJECT_STATUS_REPORT.md`](PROJECT_STATUS_REPORT.md) *(this file)* | **Architecture, Module Inventory & Operations Guide**: Package-by-package map of `src/voynich_ductus/`, fast selective vs. full-codex CLI workflows, and 4-tier data lifecycle. |
 | [`../AGENTS.md`](../AGENTS.md) | **Developer & AI Collaboration Contract**: Mandatory architectural invariants (anti-circularity firewall, zero translation claims, zero hardcoded stats, strict English UI, and test requirements). |
 
 ---

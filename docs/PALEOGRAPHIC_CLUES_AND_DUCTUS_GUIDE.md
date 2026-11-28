@@ -1,32 +1,40 @@
-# Paleographic Clues, Scribal Physics & Complete v4 Model Specification
-*Definitive Technical Reference for Autonomous Word Decomposition, Kinematic Ductus Derendering & Emergent Alphabet Induction in `VoynichDuctus`*
+# Paleographic Synthesis, Scribal Physics & Complete v4 Model Specification
+*Unified Scientific & Mathematical Reference for Autonomous Word Decomposition, Kinematic Ductus Derendering & Emergent Alphabet Induction in `VoynichDuctus`*
 
 > **Role of this document (`docs/PALEOGRAPHIC_CLUES_AND_DUCTUS_GUIDE.md`)**:  
-> This file is the **complete mathematical and algorithmic specification of the `VoynichDuctus` model** (`humanist_quill_mm_v4`). Every physical threshold, binarization rule, word-cutting equation, calligraphic stroke law, closed-loop self-calibration objective, and clustering invariant used in the codebase is documented here in one place.
+> This unified reference combines the **paleographic & epistemic synthesis** (why human transliterations like EVA create circularity bias, how 15th-century Italian Humanist Cursive and Lisa Fagin Davis's 5-Scribe model ground our laws, and how Voynich compares to *Codex Seraphinianus*) with the **complete mathematical and algorithmic specification** of the `humanist_quill_mm_v4` engine.  
+> *(For software architecture & CLI commands, see [`PROJECT_STATUS_REPORT.md`](PROJECT_STATUS_REPORT.md); for live auto-synced corpus counts & `BenchmarkSuite` metrics, see Section 9 of [`../README.md`](../README.md).)*
 
 ---
 
-## 1. End-to-End Model Overview
+## 1. Epistemic Context: Breaking the EVA Circularity Trap
 
-`VoynichDuctus` converts raw manuscript page scans into an emergent, objective canonical alphabet and token stream **without ever consulting human transliteration labels (EVA, Currier, v101)** during extraction or clustering:
+For over a century, quantitative Voynich studies have relied on **manual ASCII transliteration alphabets**—most notably the European Voynich Alphabet (**EVA**, Landini & Zandbergen 1998), Currier, and `v101`. While invaluable for indexing, human transliteration schemes bake subjective segmentational assumptions directly into the character stream:
 
-1. **Physical Millimeter Calibration (`MetricScaleCalibration`)**: Normalizes all spatial, morphological, and kinematic thresholds into physical **millimeters (`mm`)** and **tenths of a millimeter (`dmm`)** based on true folio height (`225 mm` Voynich Beinecke MS 408; `350 mm` Codex Seraphinianus; `280 mm` BnF Gallica).
-2. **Natural-Scan Hysteresis Binarization & Cavity Recovery (`Binarizer`, `GlyphSegmenter`)**: Sauvola adaptive thresholding ($4.1\text{ mm}$ window) on the unenhanced `Natural` luminance channel, paired with local ring-contrast cavity recovery (re-opening tight `'e'`/`'8'`/`'k'` eyes) and bounded 8-connected hysteresis ($0.45\text{ mm}$ halo) that recovers faint *délié* hairlines while protecting enclosed interior holes (`core_holes`).
-3. **Disjoint Spatial Word Partitioning (`SpatialWordPartitioner`)**: Geodesic Voronoi/watershed arbitration ensuring zero shared parchment or double-counted ink between neighboring words ($M_{w_i} \cap M_{w_j} = \emptyset$).
-4. **Closed-Loop Generative Typewriter Word Decomposition (`GenerativeTypewriterDecomposer`)**:
-   - **Forward Pass**: Loop-safe candidate cut lattice + unsupervised `24×24` visual sprite dictionary (`0L` vs `1+L` Ward clusters) + Viterbi Minimum Description Length (MDL) decoding.
-   - **Closed-Loop Feedback (`refine_glyph_slices_with_ductus`)**: Any wide slice ($\ge 3.10\text{ mm}$) that saturates the 4-stroke quill ceiling while leaving $\ge 14\%$ ($\ge 0.35\text{ mm}^2$) uncovered ink residue is automatically re-cut at its deepest hole-safe interior ink valley.
-5. **Dual-Engine Kinematic Vectorization (`CalligraphicVectorizer` v4 + `JunctionResolver`)**:
-   - **Primary Engine (`humanist_quill_mm_v4`)**: Biomechanical millimeter quill/ribbon model enforcing **15th-century Italian Humanist Cursive** laws on Voynich (Lisa Fagin Davis 2022; Voynich.nu) and **strict Left-to-Right continuous cursive flow** (`x_start <= x_end`) on Codex Seraphinianus, with analytical 4-control-point **Cubic Bézier** fitting (`_fit_cubic_bezier_piece`) and autonomous parameter calibration (`calibrated_ductus_params.json`).
-   - **Comparative Engine (`Euler-Bernoulli Skeleton`)**: Pure 1D medial-axis topological graph resolved via minimum bending energy $\int \kappa^2(s)\,ds$.
-6. **Parameter-Free Emergent Alphabet Induction (`GlyphCatalogue`)**: Post-`StandardScaler` fusion of kinematic ductus features, logarithmic millimeter dimensions, and **16-D PCA of 768-D Meta DINOv2 ViT** patch embeddings, partitioned by loop count (`0L / 1L / 2+L`) and scale band (`TINY / CORE / TALL / WIDE`), selecting alphabet size $K^*$ automatically via Fisher modal separation + Kneedle rate-distortion curvature.
-7. **Forensic Paleography & Information-Theoretic Diagnostics (`codicology`, `BenchmarkSuite`)**: Downstream cross-checking against EVA/Currier/v101, automated **Lisa Fagin Davis 5-Scribe forensic profiling** (`[n]`, `[k]`, `[f]`, `bridge-gallows`), Layfield & Davis (2026) Singulion codicology, and formal diagnostics ($H_1, H_2$, Hurst $H$ via DFA, LZMA compressibility, Markov order 1–3).
+- **Compound vs. Digraph Ambiguity**: EVA splits benched characters (`ch`, `sh`) and pedestalled gallows (`cth`, `ckh`, `cph`, `cfh`) into 2–3 Latin characters, and decomposes connected word-final waves (`aiin`, `oiin`) into 4–5 separate letters, inflating apparent word length and second-order transition predictability (`H₂`).
+- **Loss of Scribal Kinematics**: ASCII symbols erase physical stroke count, pen-lift locations, *plein/délié* pressure modulation, loop closure angles, and scribal hand tells.
+
+`VoynichDuctus` enforces an air-tight **Anti-Circularity Firewall**: Stages 1–4 (`ingestion` $\to$ `vectorizer` $\to$ `embeddings` $\to$ `clustering`) operate 100% blind to EVA/Currier/`v101` labels, discovering canonical archetypes (`G01..G_K`) purely from physical millimeter geometry, 40° quill kinematics, and self-supervised Meta DINOv2 visual representations. Human schemes enter **only downstream** to measure concordance and falsify segmentation assumptions.
 
 ---
 
-## 2. Physical Metric Scale Invariance (`MetricScaleCalibration`)
+## 2. Historical & Paleographic Grounding (Davis 2022; Layfield & Davis 2026)
 
-Digital manuscript scans vary from $\approx 6.3\text{ px/mm}$ (1600 px Seraphinianus plates) to $\approx 14.1\text{ px/mm}$ (Yale HD Voynich master scans). Hardcoded pixel constants are strictly prohibited. All geometry is governed in `mm`:
+Recent paleographic scholarship—**Lisa Fagin Davis** (*Voynich Paleography*, VOY2022, CEUR Vol. 3313) and **Colin Layfield & Lisa Fagin Davis** (*Singulion Structure and the Voynich Manuscript*, *Digital Medievalist*, 2026), alongside syntheses on **Voynich.nu**—establishes four foundational physical facts integrated directly into `humanist_quill_mm_v4`:
+
+1. **Fluent 15th-Century Italian Humanist Cursive**: Rather than stiff, broken Northern Gothic *Textualis*, Beinecke MS 408 exhibits a rapid, unhesitating early-15th-century humanist-influenced cursive written from left to right with near-zero erasures.
+2. **Single-Gesture Counter-Clockwise Loops & Unbroken `[n]` Finials**:
+   - Core signs (`c`, `e`, `o`, `9`/`y`, `8`/`d`, `2`/`s`) execute in 1–2 fluid gestures with **counter-clockwise (`CCW`) loops**: heavy downward-left *plein* followed by an unloaded upward closure gliding along the thin $40^\circ$ chisel edge (*délié*).
+   - Word-final **EVA `[n]`** (`in`, `iin`) is written as a single continuous stroke: descending from top-left to bottom-right like `[i]`, turning right at the baseline, and sweeping **upward and back to the left** in a scribe-specific finial flourish.
+3. **Two-Phase Tall Gallows (`k`, `t`, `p`, `f`)**: To prevent a split goose quill from catching calfskin fibers and splattering ink on long upward pushes, scribes pulled the **tall vertical hampes top-to-bottom first**, then lifted or pivoted at the apex to form the **upper crossbar and loop(s)**.
+4. **Five Distinct Scribal Hands & Singulion Booklets**:
+   - Davis identifies **five collaborating hands (Scribes 1–5)** distributed along individual bifolia ("singulions"), distinguishable via `[n]` finial geometry ($90^\circ$ wide loop in Scribe 1 vs $\approx 45^\circ$ tight bounce in Scribe 2, nearly closed in Scribe 3, open right in Scribe 4, long low left in Scribe 5), `[k]`/`[f]` crossbar lifting (straight lifted bar in Scribes 2 & 4 vs bowed bar in Scribes 1, 3, 5), and rare multi-gallows **bridge ligatures** (`f8r`, `f68r2`, `f86r`).
+
+---
+
+## 3. End-to-End 6-Stage Pipeline & Physical Millimeter Calibration
+
+Digital manuscript scans vary from $\approx 6.3\text{ px/mm}$ (1600 px Seraphinianus plates) to $\approx 14.1\text{ px/mm}$ (Yale HD Voynich master scans). Hardcoded pixel constants are strictly prohibited; `MetricScaleCalibration` normalizes every threshold into physical **millimeters (`mm`)** and **tenths of a millimeter (`dmm`)** from true folio heights (`225 mm` Voynich; `350 mm` Codex Seraphinianus; `280 mm` BnF Gallica):
 
 | Physical Quantity | Metric Specification | Paleographic Rationale |
 | :--- | :--- | :--- |
@@ -37,58 +45,51 @@ Digital manuscript scans vary from $\approx 6.3\text{ px/mm}$ (1600 px Seraphini
 | **Scale Stratification Bands** | `TINY` $\le 1.3\text{ mm}$, `CORE`, `TALL` $\ge 2.6\text{–}3.4\text{ mm}$, `WIDE` $\ge 2.4\text{–}3.4\text{ mm}$ | Prevents diacritics from clustering with minims, or minims with tall gallows. |
 | **Macro / Non-Scribal Ceiling** | $\text{span} > 15.0\text{ mm}$ | Flags decorative initials/frames (`is_macro_non_scribal=True`) without inflating virtual nib width beyond $0.92\text{ mm}$. |
 
+### Binarization, Cavity Recovery & Disjoint Word Partitioning
+- **Natural-Scan Hysteresis Binarization (`Binarizer`, `GlyphSegmenter`)**: Sauvola adaptive thresholding ($4.1\text{ mm}$ window) always runs on the unenhanced `Natural` scan, paired with local ring-contrast cavity recovery (re-opening tight `'e'`/`'8'`/`'k'` eyes) and bounded 8-connected hysteresis ($0.45\text{ mm}$ halo) protecting enclosed interior holes (`core_holes`).
+- **Disjoint Spatial Word Partitioning (`SpatialWordPartitioner`)**: Geodesic Voronoi/watershed arbitration guarantees mutual spatial exclusivity across all words on a page ($M_{w_i} \cap M_{w_j} = \emptyset$, zero double-interpreted parchment).
+
 ---
 
-## 3. Kinematic Divergence: Voynich Italian Humanist Cursive vs. Seraphinianus Continuous Ribbon
+## 4. Kinematic Divergence: Voynich Humanist Cursive vs. Seraphinianus Continuous Ribbon
 
-A core scientific contribution of `humanist_quill_mm_v4` (`src/voynich_ductus/vectorizer/calligraphic_tracker.py`) is replacing generic skeleton chopping with the **authentic historical mechanics** of each script:
+`CalligraphicVectorizer` (`src/voynich_ductus/vectorizer/calligraphic_tracker.py`) enforces the distinct physical mechanics of each writing system alongside the comparative **Euler-Bernoulli Topological Skeleton** (`JunctionResolver`):
 
-| Kinematic Dimension | Voynich Manuscript (*Beinecke MS 408*, 15th-c. Italian Humanist Cursive) | *Codex Seraphinianus* (Luigi Serafini, 1981 Cursive) |
+| Kinematic Dimension | Voynich Manuscript (*Beinecke MS 408*, 15th-c. Humanist Cursive) | *Codex Seraphinianus* (Luigi Serafini, 1981 Cursive) |
 | :--- | :--- | :--- |
-| **Historical Hand & Tool** | Rapid 15th-century Italian *corsiva umanistica* / hybrid cursive written with a flexible $40^\circ$ split goose quill (Lisa Fagin Davis 2022; Toresella 1995; Voynich.nu). | Fluid asemic cursive written with a modern continuous nib (`single_stroke_mode=True`). |
 | **Stroke Budget** | **1 to 4 strokes** (`max_strokes=4`); isolated vellum specks next to real strokes are ignored. | **1 continuous main ribbon** (`cal_s00`) + `0..2` optional detached supralinear/infralinear diacritics (`is_diacritic=True`). |
-| **Direction of Progression** | **Gesture-dependent**: Right-to-left closures and leftward flourishes are authentic (e.g. CCW `[o]`/`[c]` attack, word-final `[n]` curving up-and-left past the initial stroke). | **Strict Left-to-Right Progression (`x_start <= x_end`)**: Main ribbon always enters at the leftmost free endpoint and exits rightward across the glyph/word. |
-| **Closed Loops (`o`, `e`, `8`, `9`)** | **Continuous Counter-Clockwise (`CCW`) loops** (`_signed_ring_area_xy < 0`): heavy *plein* on the down-left pull, unloaded *délié* along the $+40^\circ$ chisel edge (`atan2(-dy, dx)`) on the upward closure—never artificially chopped into Gothic crescents. | **Tangent-spliced Eulerian tour**: Self-crossing loops (`α`, `ℓ`, `8`) splice seamlessly at junctions by maximizing tangent continuity $\cos\Delta\theta$ without $180^\circ$ needle spikes. |
-| **Word-Final EVA `[n]` (`in`/`iin`)** | **1 unbroken stroke**: Slanted down-right minim turning right at the baseline and curving **upward and back to the left** as an unloaded hairline finial (`_humanist_anti_grain_cost_mm = 0`). | N/A |
-| **Tall Gallows (`k`, `t`, `p`, `f`)** | **Strict 2-Phase Construction**: (1) Tall vertical hampes pulled **top-to-bottom first** (preventing upward split-quill ink splatter), welded straight across intersections (`_resolve_collinear_junctions` + `Step 6b` EDT column ridge) with zero Y-junction kinks; (2) Upper crossbar + head loop(s) executed second. | Tall ascenders integrated directly into the single continuous left-to-right cursive tour. |
-| **Trajectory Geometry** | **Analytical 4-Control-Point Cubic Bézier** (`_fit_cubic_bezier_piece`, regularized least squares within $0.22\text{ mm}$ tolerance) + physical hand inertia, eliminating sub-nib pixel-staircase tremor by construction. | Curvilinear Taubin zero-shrinkage Gaussian fairing + loop-seam smoothing (`0` sharp cusps). |
+| **Direction of Progression** | **Gesture-dependent**: Right-to-left closures and leftward flourishes are authentic (`CCW` `[o]`/`[c]` attack, word-final `[n]` curving up-and-left past the initial stroke). | **Strict Left-to-Right Progression (`x_start <= x_end`)**: Main ribbon always enters at the leftmost free endpoint and exits rightward across the glyph/word. |
+| **Closed Loops (`o`, `e`, `8`, `9`)** | **Continuous Counter-Clockwise (`CCW`) loops** (`_signed_ring_area_xy < 0`): heavy *plein* on the down-left pull, unloaded *délié* along the $+40^\circ$ chisel edge (`atan2(-dy, dx)`) on the upward closure. | **Tangent-spliced Eulerian tour**: Self-crossing loops (`α`, `ℓ`, `8`) splice seamlessly at junctions by maximizing tangent continuity $\cos\Delta\theta$ without $180^\circ$ needle spikes. |
+| **Word-Final EVA `[n]` (`in`/`iin`)** | **1 unbroken stroke**: Slanted down-right minim turning right at the baseline and curving **upward and back to the left** (`_humanist_anti_grain_cost_mm = 0`). | N/A |
+| **Tall Gallows (`k`, `t`, `p`, `f`)** | **Strict 2-Phase Construction**: (1) Tall vertical hampes pulled **top-to-bottom first**, welded straight across intersections (`_resolve_collinear_junctions` + `Step 6b` EDT column ridge) with zero Y-junction kinks; (2) Upper crossbar + head loop(s) second. | Tall ascenders integrated directly into the single continuous left-to-right cursive tour. |
+| **Trajectory Geometry** | **Analytical 4-Control-Point Cubic Bézier** (`_fit_cubic_bezier_piece`, regularized least squares within $0.22\text{ mm}$ tolerance), eliminating sub-nib staircase tremor by construction. | Curvilinear Taubin zero-shrinkage Gaussian fairing + loop-seam smoothing (`0` sharp cusps). |
 
 ---
 
-## 4. Closed-Loop Word Decomposition & Ductus Re-Segmentation
+## 5. Closed-Loop Word Decomposition & Paleographic Self-Calibration
 
-`GenerativeTypewriterDecomposer` (`src/voynich_ductus/embeddings/word_decomposition.py`) unifies visual template matching with physical stroke plausibility:
+### A. Generative Typewriter + Closed-Loop Ductus Word Re-Segmentation (`word_decomposition.py`)
+1. **Disjoint Candidate Cut Lattice (`_build_word_lattice`)**: Combines connected components, supralinear diacritics ($\le 0.55\text{ mm}$), EDT ink valleys, and 1D reading-axis latent velocity peaks $\|dZ/dx\|$ from `WordScribalEncoder`, locking all interior loop cavities so cuts never slice across closed bowls.
+2. **Unsupervised `24×24` Sprite Dictionary & Viterbi MDL (`fit_on_word_masks`, `decompose_word`)**: Induces character templates per loop stratum via Ward clustering and decodes the globally optimal character sequence via dynamic programming.
+3. **Closed-Loop Ductus Feedback (`refine_glyph_slices_with_ductus`)**: Any wide Voynich slice ($W \ge 3.10\text{ mm}$) that saturates all 4 quill strokes (`len(strokes) == 4`) while leaving $\ge 14\%$ ($\ge 0.35\text{ mm}^2$) uncovered ink residue is automatically re-cut at its deepest hole-safe interior ink valley.
 
-1. **Disjoint Candidate Cut Lattice (`_build_word_lattice`)**: Combines connected components, supralinear diacritics ($\le 0.55\text{ mm}$), Euclidean Distance Transform (EDT) ink valleys, and 1D latent trajectory velocity peaks $\|dZ/dx\|$ from `WordScribalEncoder`, while locking all interior loop cavities (`holes_c`) so cuts can never slice across `'o'`, `'a'`, `'d'`, or gallows eyes.
-2. **Unsupervised `24×24` Sprite Dictionary & Viterbi MDL (`fit_on_word_masks`, `decompose_word`)**: Induces character prototypes per loop stratum via Ward clustering and finds the globally optimal word segmentation minimizing sprite reconstruction error + MDL code length + physical millimeter width priors.
-3. **Closed-Loop Ductus Feedback (`refine_glyph_slices_with_ductus`)**:
-   - Every wide Voynich candidate glyph ($W \ge 3.10\text{ mm}$) is test-rendered by `CalligraphicVectorizer(max_strokes=4)`.
-   - If all 4 quill strokes are exhausted (`len(strokes) == 4`) yet the rendered variable-width ribbon still misses $\ge 14\%$ of the ink ($\ge 0.35\text{ mm}^2$ uncovered residue), the slice is physically flagged as an under-segmented multi-glyph ligature and split at its deepest hole-safe interior ink valley.
-
----
-
-## 5. Paleographic Judge & Autonomous Self-Calibration (`autotune_ductus_loop.py`)
-
-To avoid Goodhart's Law (where high pixel IoU masks unnatural "Parkinsonian" zigzags or plugged loop eyes), `scripts/autotune_ductus_loop.py` implements a **multi-scribe Paleographic Judge** across 20 real Voynich glyphs (Scribes 1–5) and 8 real Codex Seraphinianus cursive traps:
+### B. Paleographic Judge & Autonomous `--autotune` Loop (`scripts/autotune_ductus_loop.py`)
+To prevent Goodhart's Law (where raw pixel IoU rewards jagged multi-point zigzags or plugs tight loop eyes), `autotune_ductus_loop.py` evaluates 20 real Voynich glyphs (Scribes 1–5) and 8 real Seraphinianus cursive traps under a composite objective:
 
 $$\mathcal{S}_{\text{judge}} = \max\!\Big(0,\; 0.55\,\text{IoU}_{\text{ribbon}} + 0.20\,\text{Recall}_{\text{ribbon}} + 0.25\,\text{HoleOpen} - P_{\text{jerk}} - P_{\text{law}}\Big)$$
 
-- **$\text{HoleOpen} \in [0, 1]$**: Fraction of enclosed loop cavities remaining unplugged after rendering the true variable-width ribbon $w(s)$.
-- **$P_{\text{jerk}}$**: Penalty on sub-nib ($< 0.40\text{ mm}$) directional reversals ($\cos\Delta\theta < 0$).
-- **$P_{\text{law}}$**: Script-specific paleographic law violations (right-to-left inversions on Seraphinianus; chopped `[o]` or `[n]`, clockwise single loops, kinked gallows stems, or straight upward anti-grain stem pushes on Voynich).
-- **Autonomous Calibration (`--autotune`)**: Sweeps physical hyperparameters (`hole_margin_scale`, `gain_bias`, `inertia_scale`, `fit_cubic_bezier`), accepts strictly improving states without law regressions, renders side-by-side visual proof plates (`Scan | True Ribbon + Arrows`), and persists optimal defaults to `src/voynich_ductus/vectorizer/calibrated_ductus_params.json`.
+Running `python scripts/autotune_ductus_loop.py --autotune` explores candidate physical constants, accepts strictly improving states without law regressions, renders side-by-side visual proof plates (`Scan | True Ribbon + Arrows`), and saves optimal defaults to `src/voynich_ductus/vectorizer/calibrated_ductus_params.json`.
 
 ---
 
-## 6. Lisa Fagin Davis (2022) Five-Scribe Registry & Forensic Ductus Tells (`codicology.py`)
+## 6. Parameter-Free Emergent Alphabet, Forensic Profiling & Comparative Diagnostics
 
-In addition to **Layfield & Davis (2026) Singulion booklet ordering** (`get_layfield_davis_order`), `src/voynich_ductus/ingestion/codicology.py` integrates **Lisa Fagin Davis's (2022) Five-Scribe paleographic model**:
-
-1. **Canonical Scribe Attribution (`get_davis_scribe_attribution`)**: Maps every folio (`f1r`–`f116v`, including mixed Herbal bifolia in Quires 4–7, Quire 8 splits `f57v`=1 vs `f57r`/`f66`=5 vs `f58`/`f65`=3, Astrological `f67`–`f73`=4, Balneological `f75`–`f84`=2, Rosettes `f85`/`f86`, Pharmaceutical, and Starred Recipes `f103`–`f116`=3) to `davis_scribe` $\in \{1, 2, 3, 4, 5\}$.
-2. **Automated Forensic Ductus Profiler (`extract_davis_scribal_forensics`)**: Quantifies the exact micro-kinematic tells described in Davis (*Voynich Paleography*, CEUR Vol. 3313, p. 3 & §5.2):
-   - **EVA `[n]` Finial Flourish**: Single-stroke continuity ratio, bottom turn angle ($90^\circ$ wide loop in Scribe 1 vs $\approx 45^\circ$ tight bounce in Scribe 2), and horizontal left-reach past the initial minim touchdown (positive left reach in Scribes 1 & 5 vs open right finish in Scribe 4).
-   - **Gallows `[k]` & `[f]` Crossbar Execution**: Lifted straight horizontal crossbar ratio (Scribes 2 & 4) vs continuous/bowed apex crossbar ratio (Scribes 1, 3, 5).
-   - **Bridge-Gallows Ligatures (§5.2)**: Automatic detection of wide multi-ascender connected gallows spans ($H \ge 3.0\text{ mm}, W \ge 5.2\text{ mm}$).
+1. **Kneedle-Fisher Emergent Alphabet (`GlyphCatalogue`)**: Post-`StandardScaler` fusion of kinematic ductus descriptors, logarithmic millimeter dimensions, and **16-D PCA of 768-D Meta DINOv2 ViT** embeddings, strictly partitioned by loop count (`0L / 1L / 2+L`) and scale band (`TINY / CORE / TALL / WIDE`), selecting alphabet size $K^*$ automatically at the Kneedle curvature elbow of the Fisher separation frontier ($\sim 41$ emergent Voynich archetypes vs. $\sim 56$ emergent Seraphinianus graphical archetypes).
+2. **Automated Five-Scribe Forensic Profiler (`codicology.py`)**: `get_davis_scribe_attribution` maps every folio (`f1r`–`f116v`) to Scribes 1–5, while `extract_davis_scribal_forensics` measures `[n]` bottom turn angles and leftward finial reach, `[k]`/`[f]` lifted straight crossbar ratios vs. bowed bars, and §5.2 `bridge-gallows` ligatures ($H \ge 3.0\text{ mm}, W \ge 5.2\text{ mm}$).
+3. **Comparative Information-Theoretic Findings (`BenchmarkSuite`)**:
+   - **Voynich MS** exhibits strong conditional entropy constraints, structured prefix-root-suffix morphology, and elevated DFA Hurst memory ($H \approx 0.77$), clearly separated from uniform noise.
+   - ***Codex Seraphinianus*** exhibits higher unigram and conditional entropy ($H_1 > 5.0\text{ bits}$, lower Markov predictability) characteristic of unconstrained asemic artistic variation, while preserving long-range thematic clustering ($H \approx 0.80$).
+   - *(Live synchronized corpus counts and `BenchmarkSuite` tables are dynamically updated in Section 9 of [`../README.md`](../README.md).)*
 
 ---
 
@@ -97,7 +98,7 @@ In addition to **Layfield & Davis (2026) Singulion booklet ordering** (`get_layf
 | Visual Element | Color | Kinematic Meaning |
 | :--- | :--- | :--- |
 | **Green Dot (`●`)** | `#10b981` | Initial pen touchdown point (`start` of each stroke) |
-| **Stroke 1 (`—`)** | `#38bdf8` (Cyan) | Primary stroke (e.g. CCW loop on `o`, minim + finial on `n`, first vertical hampe on gallows) |
-| **Stroke 2 (`—`)** | `#10b981` (Emerald) | Second stroke after pen lift (e.g. right minim of `a`, second leg or lifted crossbar of `k`/`f`) |
-| **Stroke 3 (`—`)** | `#f59e0b` (Amber) | Third stroke (e.g. upper gallows head loop or detached Seraphinianus diacritic) |
+| **Stroke 1 (`—`)** | `#38bdf8` (Cyan) | Primary stroke (`CCW` loop on `o`, minim + finial on `n`, first vertical hampe on gallows) |
+| **Stroke 2 (`—`)** | `#10b981` (Emerald) | Second stroke after pen lift (right minim of `a`, second leg or lifted crossbar of `k`/`f`) |
+| **Stroke 3 (`—`)** | `#f59e0b` (Amber) | Third stroke (upper gallows head loop or detached Seraphinianus diacritic) |
 | **Stroke 4 (`—`)** | `#c084fc` (Violet) | Fourth stroke (compound benched gallows ceiling `cth`/`ckh`) |
