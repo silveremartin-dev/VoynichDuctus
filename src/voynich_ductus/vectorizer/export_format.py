@@ -194,9 +194,9 @@ class VectorExporter:
                     chord = math.hypot(p_next[0] - p_prev[0], p_next[1] - p_prev[1])
                     kappa_signed = (2.0 * cross) / max(1e-5, l1 * l2 * max(chord, 0.25))
                     if kappa_signed > 1e-3:
-                        r_left = min(r, max(0.25 * r, 0.78 / kappa_signed))
+                        r_left = min(r, max(0.55 * r, 0.85 / kappa_signed))
                     elif kappa_signed < -1e-3:
-                        r_right = min(r, max(0.25 * r, 0.78 / abs(kappa_signed)))
+                        r_right = min(r, max(0.55 * r, 0.85 / abs(kappa_signed)))
 
             left_side.append((x + nx_perp * r_left, y + ny_perp * r_left))
             right_side.append((x - nx_perp * r_right, y - ny_perp * r_right))

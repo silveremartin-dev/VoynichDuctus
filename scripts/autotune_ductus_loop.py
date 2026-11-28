@@ -37,28 +37,28 @@ from voynich_ductus.ingestion.metric_scale import MetricScaleCalibration
 from voynich_ductus.vectorizer.calligraphic_tracker import CalligraphicVectorizer
 
 
-# Target EVA archetypes covering core Voynich Humanist Cursive & Davis's 5-scribe tells
-VOYNICH_PANEL_SPECS: List[Tuple[str, str, str]] = [
-    ("f1r", "o", "Scribe1 [o] CCW loop"),
-    ("f1r", "e", "Scribe1 [e] crescent/eye"),
-    ("f1r", "a", "Scribe1 [a] bowl+minim"),
-    ("f1r", "y", "Scribe1 [y/9] loop+tail"),
-    ("f1r", "d", "Scribe1 [d/8] double-loop"),
-    ("f1r", "s", "Scribe1 [s/2] curve"),
-    ("f1r", "i", "Scribe1 [i] minim"),
-    ("f1r", "n", "Scribe1 [n] up-left finial"),
-    ("f26r", "n", "Scribe2 [n] 45deg finial"),
-    ("f1r", "ch", "Scribe1 [ch] bench"),
-    ("f1r", "sh", "Scribe1 [sh] plumed bench"),
-    ("f1r", "k", "Scribe1 [k] bowed gallows"),
-    ("f26r", "k", "Scribe2 [k] lifted bar"),
-    ("f1r", "t", "Scribe1 [t] 2-loop gallows"),
-    ("f1r", "p", "Scribe1 [p] 1-leg 2-loop"),
-    ("f1r", "f", "Scribe1 [f] 1-leg 1-loop"),
-    ("f68r1", "k", "Scribe4 [k] astro gallows"),
-    ("f57r", "n", "Scribe5 [n] long low finial"),
-    ("f103r", "n", "Scribe3 [n] tight finial"),
-    ("f1r", "cth", "Scribe1 [cth] benched gallows"),
+# Target EVA archetypes covering core Voynich Humanist Cursive, multi-instance consistency ('8'/'d', 'o', 'a'), & Davis's 5-scribe tells
+VOYNICH_PANEL_SPECS: List[Tuple[str, str, str, int]] = [
+    ("f1r", "o", "Scribe1 [o]#1 CCW loop", 0),
+    ("f1r", "o", "Scribe1 [o]#2 CCW loop", 1),
+    ("f1r", "e", "Scribe1 [e] crescent/eye", 0),
+    ("f1r", "a", "Scribe1 [a]#1 bowl+minim", 0),
+    ("f1r", "a", "Scribe1 [a]#2 bowl+minim", 1),
+    ("f1r", "y", "Scribe1 [y/9] loop+tail", 0),
+    ("f1r", "d", "Scribe1 [d/8]#1 fig-8", 0),
+    ("f1r", "d", "Scribe1 [d/8]#2 fig-8", 1),
+    ("f1r", "d", "Scribe1 [d/8]#3 fig-8", 2),
+    ("f1r", "s", "Scribe1 [s/2] curve", 0),
+    ("f1r", "i", "Scribe1 [i] minim", 0),
+    ("f1r", "n", "Scribe1 [n] up-left finial", 0),
+    ("f26r", "n", "Scribe2 [n] 45deg finial", 0),
+    ("f1r", "ch", "Scribe1 [ch] bench", 0),
+    ("f1r", "sh", "Scribe1 [sh] plumed bench", 0),
+    ("f1r", "k", "Scribe1 [k] bowed gallows", 0),
+    ("f26r", "k", "Scribe2 [k] lifted bar", 0),
+    ("f1r", "t", "Scribe1 [t] 2-loop gallows", 0),
+    ("f1r", "p", "Scribe1 [p] 1-leg 2-loop", 0),
+    ("f1r", "f", "Scribe1 [f] 1-leg 1-loop", 0),
 ]
 
 
@@ -69,6 +69,7 @@ def _extract_real_glyph_entry(
     target_eva: Optional[str] = None,
     glyph_predicate: Optional[Any] = None,
     label_text: str = "",
+    rank_offset: int = 0,
 ) -> Optional[Dict[str, Any]]:
     json_path = page_dir / f"{page_id}.json"
     jpg_path = page_dir / f"{page_id}.jpg"
@@ -88,6 +89,7 @@ def _extract_real_glyph_entry(
     segmenter = GlyphSegmenter(scale_calib=calib)
     gray_full = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY).astype(np.float32)
 
+    # Require clean whole-character aspect & area so half-chopped legacy boxes are never sampled into reference panel
     candidates = []
     for g in pdata.get("glyphs", []):
         if target_eva is not None and g.get("eva_char") != target_eva:
@@ -98,7 +100,12 @@ def _extract_real_glyph_entry(
         gy0, gx0, gy1, gx1 = [int(v) for v in bbox]
         if gy1 - gy0 < 6 or gx1 - gx0 < 4:
             continue
-        # Require clean interior loop when sampling looped letters ('o', 'a', 'd', 'k', 'p', 't', 'f')
+        w_mm_g = float(g.get("width_mm", (gx1 - gx0) / calib.px_per_mm))
+        h_mm_g = float(g.get("height_mm", (gy1 - gy0) / calib.px_per_mm))
+        if target_eva in ("o", "a", "d", "y") and (w_mm_g < 1.15 or h_mm_g < 1.25):
+            continue
+        if target_eva in ("k", "t", "p", "f") and (h_mm_g < 2.60 or w_mm_g < 1.25):
+            continue
         if target_eva in ("o", "a", "d", "k", "p", "t", "f", "y") and int(g.get("loop_count", 0)) < 1:
             continue
         candidates.append(g)
@@ -112,9 +119,10 @@ def _extract_real_glyph_entry(
     if not candidates:
         return None
 
-    # Pick a clean representative near median area
+    # Pick a clean representative near median area (offset by rank_offset for multi-instance consistency tests)
     candidates.sort(key=lambda item: float(item.get("area_mm2", 1.0)))
-    chosen = candidates[len(candidates) // 2]
+    pick_idx = min(len(candidates) - 1, max(0, (len(candidates) // 2) + rank_offset * max(1, len(candidates) // 5)))
+    chosen = candidates[pick_idx]
     wy0, wx0, wy1, wx1 = [int(v) for v in chosen.get("word_bbox", chosen["bbox"])]
     wy0, wx0 = max(0, wy0), max(0, wx0)
     wy1, wx1 = min(H_img, wy1), min(W_img, wx1)
@@ -162,7 +170,7 @@ def _extract_real_glyph_entry(
 def build_reference_panel(base_atlas: Path, cache_dir: Optional[Path] = None) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     import pickle
     if cache_dir is not None:
-        cache_file = cache_dir / "reference_panel_v1.pkl"
+        cache_file = cache_dir / "reference_panel_v2.pkl"
         if cache_file.exists():
             try:
                 return pickle.loads(cache_file.read_bytes())
@@ -173,30 +181,30 @@ def build_reference_panel(base_atlas: Path, cache_dir: Optional[Path] = None) ->
     s_dir = base_atlas / "seraphinianus/pages"
 
     v_panel: List[Dict[str, Any]] = []
-    for pid, eva_c, lbl in VOYNICH_PANEL_SPECS:
-        ent = _extract_real_glyph_entry(v_dir, pid, is_serafini=False, target_eva=eva_c, label_text=lbl)
+    for pid, eva_c, lbl, r_off in VOYNICH_PANEL_SPECS:
+        ent = _extract_real_glyph_entry(v_dir, pid, is_serafini=False, target_eva=eva_c, label_text=lbl, rank_offset=r_off)
         if ent is not None:
             v_panel.append(ent)
 
     s_panel: List[Dict[str, Any]] = []
     s_specs = [
-        ("serafini_p030", lambda g: int(g.get("loop_count", 0)) == 1 and float(g.get("width_mm", 0)) >= 2.2, "p030 1-loop cursive"),
-        ("serafini_p030", lambda g: int(g.get("loop_count", 0)) >= 2 and float(g.get("width_mm", 0)) >= 2.8, "p030 2+loop ribbon"),
-        ("serafini_p030", lambda g: int(g.get("loop_count", 0)) == 0 and float(g.get("width_mm", 0)) >= 2.4, "p030 open wave"),
-        ("serafini_p030", lambda g: len(g.get("diacritics", [])) >= 1 or int(g.get("stroke_count", 1)) >= 2, "p030 diacritic glyph"),
-        ("serafini_p012", lambda g: int(g.get("loop_count", 0)) == 1 and float(g.get("width_mm", 0)) >= 2.2, "p012 HD 1-loop"),
-        ("serafini_p012", lambda g: int(g.get("loop_count", 0)) >= 2 and float(g.get("width_mm", 0)) >= 2.8, "p012 HD multi-loop"),
-        ("serafini_p012", lambda g: float(g.get("height_mm", 0)) >= 3.8 and float(g.get("width_mm", 0)) >= 2.0, "p012 HD tall ascender"),
-        ("serafini_p040", lambda g: int(g.get("loop_count", 0)) >= 1 and float(g.get("width_mm", 0)) >= 2.5, "p040 HD cursive loop"),
+        ("serafini_p030", lambda g: int(g.get("loop_count", 0)) == 1 and float(g.get("width_mm", 0)) >= 2.2, "p030 1-loop cursive#1", 0),
+        ("serafini_p030", lambda g: int(g.get("loop_count", 0)) == 1 and float(g.get("width_mm", 0)) >= 2.2, "p030 1-loop cursive#2", 1),
+        ("serafini_p030", lambda g: int(g.get("loop_count", 0)) >= 2 and float(g.get("width_mm", 0)) >= 2.6, "p030 2+loop tower#1", 0),
+        ("serafini_p030", lambda g: int(g.get("loop_count", 0)) >= 2 and float(g.get("width_mm", 0)) >= 2.6, "p030 2+loop tower#2", 1),
+        ("serafini_p030", lambda g: int(g.get("loop_count", 0)) == 0 and float(g.get("width_mm", 0)) >= 2.4, "p030 micro-bulb wave#1", 0),
+        ("serafini_p030", lambda g: int(g.get("loop_count", 0)) == 0 and float(g.get("width_mm", 0)) >= 2.4, "p030 micro-bulb wave#2", 1),
+        ("serafini_p030", lambda g: len(g.get("diacritics", [])) >= 1 or int(g.get("stroke_count", 1)) >= 2, "p030 diacritic glyph", 0),
+        ("serafini_p012", lambda g: int(g.get("loop_count", 0)) >= 2 and float(g.get("width_mm", 0)) >= 2.8, "p012 HD multi-loop", 0),
     ]
-    for pid, pred, lbl in s_specs:
-        ent = _extract_real_glyph_entry(s_dir, pid, is_serafini=True, glyph_predicate=pred, label_text=lbl)
+    for pid, pred, lbl, r_off in s_specs:
+        ent = _extract_real_glyph_entry(s_dir, pid, is_serafini=True, glyph_predicate=pred, label_text=lbl, rank_offset=r_off)
         if ent is not None:
             s_panel.append(ent)
 
     if cache_dir is not None:
         cache_dir.mkdir(parents=True, exist_ok=True)
-        (cache_dir / "reference_panel_v1.pkl").write_bytes(pickle.dumps((v_panel, s_panel)))
+        (cache_dir / "reference_panel_v2.pkl").write_bytes(pickle.dumps((v_panel, s_panel)))
 
     return v_panel, s_panel
 
@@ -265,6 +273,25 @@ def evaluate_glyph_paleography(
                 if (l1 * mm_per_px) < 0.40 and (l2 * mm_per_px) < 0.40 and cos_t < 0.0:
                     jerk_pen += 0.12 * abs(cos_t)
 
+    # Nib width starvation & inter-stroke retrace / spike penalties (Anti-Goodhart Law!)
+    # Measure true wall thickness along the medial skeleton (capped by physical 0.65 mm quill spread)
+    from scipy.ndimage import distance_transform_edt as _edt
+    from skimage.morphology import skeletonize as _skel
+    edt_full = _edt(mask)
+    sk_m = _skel(mask)
+    sk_edt = edt_full[sk_m] if np.any(sk_m) else edt_full[mask]
+    raw_obs_w = float(np.median(sk_edt)) * 2.0 if len(sk_edt) > 0 else (0.42 * ppm)
+    obs_w_px = min(raw_obs_w, (0.52 if is_serafini else 0.66) * ppm)
+    all_w_px = [float(p[2]) for s in non_dot_strokes for p in s.get("points", []) if len(p) >= 3]
+    mean_pred_w_px = float(np.mean(all_w_px)) if all_w_px else obs_w_px
+    min_pred_w_px = float(np.min(all_w_px)) if all_w_px else obs_w_px
+    if mean_pred_w_px < 0.72 * obs_w_px:
+        law_pen += 0.35 * (0.72 - mean_pred_w_px / max(1e-4, obs_w_px))
+        notes.append(f"thin_nib({mean_pred_w_px:.1f}<{obs_w_px:.1f}px)")
+    if min_pred_w_px < 0.20 * ppm and not is_serafini:
+        law_pen += 0.18
+        notes.append(f"hairline_min({min_pred_w_px:.1f}px)")
+
     if is_serafini:
         if len(non_dot_strokes) != 1:
             law_pen += 0.25 * abs(len(non_dot_strokes) - 1)
@@ -282,11 +309,43 @@ def evaluate_glyph_paleography(
                 if (p_main[0][1] - min_x) * mm_per_px > 0.45 * span_w_mm:
                     law_pen += 0.15
                     notes.append("loop_start_not_left")
+            # Penalize sharp needle spikes ('i'-stick foldbacks without open loop curvature)
+            step_chk = max(2, int(round(0.30 * ppm)))
+            spike_cnt = 0
+            for k_s in range(step_chk, len(p_main) - step_chk):
+                vy1, vx1 = p_main[k_s][0] - p_main[k_s - step_chk][0], p_main[k_s][1] - p_main[k_s - step_chk][1]
+                vy2, vx2 = p_main[k_s + step_chk][0] - p_main[k_s][0], p_main[k_s + step_chk][1] - p_main[k_s][1]
+                n1, n2 = math.hypot(vy1, vx1), math.hypot(vy2, vx2)
+                if n1 > 0.20 * ppm and n2 > 0.20 * ppm:
+                    if (vy1 * vy2 + vx1 * vx2) / (n1 * n2) < -0.35:
+                        spike_cnt += 1
+            if spike_cnt > 0:
+                law_pen += min(0.30, 0.10 * spike_cnt)
+                notes.append(f"spikes={spike_cnt}")
     else:
         # Voynich Italian Humanist Cursive laws
         if len(strokes) > 4:
             law_pen += 0.25 * (len(strokes) - 4)
             notes.append(f">4st({len(strokes)})")
+
+        # Anti-Retrace Law: strokes on Voynich must NOT collinearly re-pass over one another!
+        if len(non_dot_strokes) >= 2:
+            s_masks = [CalligraphicVectorizer._rasterize_strokes_mask([s["points"]], (h, w), scale_w=1.0) for s in non_dot_strokes]
+            for ia in range(len(s_masks)):
+                for ib in range(ia + 1, len(s_masks)):
+                    min_a = max(1, min(int(np.sum(s_masks[ia])), int(np.sum(s_masks[ib]))))
+                    ov_r = float(int(np.sum(s_masks[ia] & s_masks[ib]))) / float(min_a)
+                    if ov_r > 0.42:
+                        law_pen += 0.28 * (ov_r - 0.35)
+                        notes.append(f"retrace({ov_r:.2f})")
+
+        # Canonical stroke count expectations: 'd'/'8' = 1 figure-8 stroke; 'a' = 2 strokes; 'i','s','e' = 1 stroke
+        if eva_c == "d" and len(non_dot_strokes) > 2:
+            law_pen += 0.22
+            notes.append(f"8_chopped({len(non_dot_strokes)}st)")
+        if eva_c in ("i", "s") and len(non_dot_strokes) > 1:
+            law_pen += 0.20
+            notes.append(f"{eva_c}_chopped({len(non_dot_strokes)}st)")
 
         # 1. Closed single-loop signs ('o', 'e') should not be chopped into 2-4 fragments
         if eva_c == "o" and hole_tot > 0:

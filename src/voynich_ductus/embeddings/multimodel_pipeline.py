@@ -293,22 +293,22 @@ def _sanitize_glyph_mask_by_stroke_thickness(
             ):
                 kept |= c["mask"]
         else:
-            # Seraphinianus: keep cursive hairline continuations AND crisp supralinear/infralinear diacritic dots
-            touches_tb_edge = (c["y0"] == 0 and gh > int(5.0 * ppm)) or (c["y1"] == gh and gh > int(5.0 * ppm))
+            # Seraphinianus: keep cursive hairline continuations AND crisp supralinear/infralinear diacritic dots & circumflexes
+            touches_tb_edge = (c["y0"] == 0 and gh > int(6.0 * ppm)) or (c["y1"] == gh and gh > int(6.0 * ppm))
             is_limb = (
                 not touches_tb_edge
-                and c["area"] >= 0.42 * (w_stroke_px ** 2)
-                and v_gap <= 2.40 * w_stroke_px
-                and h_gap <= 1.80 * w_stroke_px
+                and c["area"] >= 0.40 * (w_stroke_px ** 2)
+                and v_gap <= 3.80 * w_stroke_px
+                and h_gap <= 2.10 * w_stroke_px
             )
             fill_ratio = float(c["area"]) / float(max(1, c["h"] * c["w"]))
             is_diacritic_dot = (
                 not touches_tb_edge
-                and 0.30 * (w_stroke_px ** 2) <= float(c["area"]) <= 2.35 * (w_stroke_px ** 2)
-                and fill_ratio >= 0.42
-                and max(c["h"], c["w"]) <= 1.85 * w_stroke_px
-                and v_gap <= 3.50 * w_stroke_px
-                and h_gap <= 1.35 * w_stroke_px
+                and 0.25 * (w_stroke_px ** 2) <= float(c["area"]) <= 5.50 * (w_stroke_px ** 2)
+                and (fill_ratio >= 0.22)
+                and max(c["h"], c["w"]) <= 4.00 * w_stroke_px
+                and v_gap <= 4.80 * w_stroke_px
+                and h_gap <= 1.85 * w_stroke_px
             )
             if is_limb or is_diacritic_dot:
                 kept |= c["mask"]
@@ -463,6 +463,38 @@ def enrich_page_multimodel(
         except Exception:
             pass
 
+    if is_serafini and len(raw_words) >= 2:
+        # Absorb detached supralinear accent boxes (e.g. 5x17 px '^' circumflexes & dots above Seraphinianus words)
+        # into their host word directly below so accents are never orphaned or blocked!
+        max_acc_h = scale_calib.mm_to_px(1.85)
+        max_acc_w = scale_calib.mm_to_px(3.50)
+        max_acc_gap = scale_calib.mm_to_px(2.60)
+        body_words = []
+        accent_words = []
+        for rw_item in raw_words:
+            rb = rw_item.get("bbox")
+            if rb and len(rb) == 4 and (rb[2] - rb[0]) <= max_acc_h and (rb[3] - rb[1]) <= max_acc_w:
+                accent_words.append(rw_item)
+            else:
+                body_words.append(rw_item)
+        if body_words and accent_words:
+            unmerged_acc = []
+            for aw in accent_words:
+                ay0, ax0, ay1, ax1 = aw["bbox"]
+                acx = 0.5 * (ax0 + ax1)
+                hosts = [
+                    bw for bw in body_words
+                    if bw["bbox"][1] - max_acc_w * 0.5 <= acx <= bw["bbox"][3] + max_acc_w * 0.5
+                    and -2 <= (bw["bbox"][0] - ay1) <= max_acc_gap
+                ]
+                if hosts:
+                    best_h = min(hosts, key=lambda bw: abs(bw["bbox"][0] - ay1))
+                    hb = best_h["bbox"]
+                    best_h["bbox"] = [min(hb[0], ay0), min(hb[1], ax0), max(hb[2], ay1), max(hb[3], ax1)]
+                else:
+                    unmerged_acc.append(aw)
+            raw_words = body_words + unmerged_acc
+
     words = SpatialWordPartitioner.resolve_disjoint_word_partitions(raw_words, (H_img, W_img))
     page_data["words"] = words
     page_data["image_width"] = int(W_img)
@@ -480,7 +512,8 @@ def enrich_page_multimodel(
         mean_g = cv2.boxFilter(g64, cv2.CV_64F, (win_s, win_s), normalize=True, borderType=cv2.BORDER_REFLECT)
         mean_sq = cv2.boxFilter(g64 * g64, cv2.CV_64F, (win_s, win_s), normalize=True, borderType=cv2.BORDER_REFLECT)
         std_g = np.sqrt(np.maximum(0.0, mean_sq - mean_g * mean_g))
-        t_sauv_full = (mean_g * (1.0 + 0.16 * ((std_g / 128.0) - 1.0))).astype(np.float32)
+        sauv_k = 0.14 if is_serafini else 0.11
+        t_sauv_full = (mean_g * (1.0 + sauv_k * ((std_g / 128.0) - 1.0))).astype(np.float32)
     except Exception:
         t_sauv_full = None
 
@@ -488,11 +521,22 @@ def enrich_page_multimodel(
     min_word_ink = max(2, int(round(scale_calib.area_mm2_to_px2(0.08))))
     word_entries: List[Tuple[Dict[str, Any], Tuple[int, int, int, int], np.ndarray]] = []
     word_patches_bgr: List[np.ndarray] = []
+    diacritic_pad_y = int(round(scale_calib.mm_to_px(2.75))) if is_serafini else 0
     for w in words:
         w_bbox = w.get("bbox")
         if not w_bbox or len(w_bbox) != 4:
             continue
         wy0, wx0, wy1, wx1 = [int(v) for v in w_bbox]
+        if is_serafini and diacritic_pad_y > 0:
+            # Expand upward into blank margin to capture supralinear '^' circumflexes & dots without hitting prior line
+            cand_wy0 = max(0, wy0 - diacritic_pad_y)
+            for ow in words:
+                if ow is w or not ow.get("bbox"):
+                    continue
+                oy0, ox0, oy1, ox1 = [int(v) for v in ow["bbox"]]
+                if ox1 > wx0 and ox0 < wx1 and oy1 <= wy0 + 2:
+                    cand_wy0 = max(cand_wy0, oy1 + 1)
+            wy0 = cand_wy0
         wy0, wx0 = max(0, wy0), max(0, wx0)
         wy1, wx1 = min(H_img, wy1), min(W_img, wx1)
         if wy1 <= wy0 + 2 or wx1 <= wx0 + 2:

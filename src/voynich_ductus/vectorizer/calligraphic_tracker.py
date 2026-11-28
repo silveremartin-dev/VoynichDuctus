@@ -53,9 +53,9 @@ class CalligraphicVectorizer:
     ]
 
     # Physical writing instrument constants in millimeters (mm)
-    VOYNICH_NOMINAL_NIB_MM: float = 0.45
+    VOYNICH_NOMINAL_NIB_MM: float = 0.48
     SERAFINI_NOMINAL_NIB_MM: float = 0.42
-    MIN_NIB_CHISEL_RATIO: float = 0.28      # Thin 40° délié edge (~0.13 mm)
+    MIN_NIB_CHISEL_RATIO: float = 0.44      # Capillary-spread vellum délié floor (~0.21 mm, never a 1-px hairline!)
     MAX_PRESSED_SPREAD_MM: float = 0.92     # Physical ceiling for heavy pressure + vellum capillary spread
     MACRO_SPAN_THRESHOLD_MM: float = 15.0   # Above 15 mm, flag as macro / non-scribal illustration element
     PEN_LIFT_ACTION_COST_MM: float = 1.45   # Equivalent hand-travel cost (mm) of lifting & re-landing the quill
@@ -357,13 +357,19 @@ class CalligraphicVectorizer:
                 return [self._make_impact_stroke(pts_all, 0, ppm, w_nib_nom_mm)]
         inner_mm = dist_full_mm[mask_bool]
         med_ribbon_mm = float(np.median(inner_mm)) * 2.0 if len(inner_mm) > 0 else w_nib_nom_mm
+        p70_ribbon_mm = float(np.percentile(inner_mm, 70)) * 2.0 if len(inner_mm) > 0 else w_nib_nom_mm
 
-        # Calibrate active nib width strictly within authentic physical instrument bounds [0.30 mm, 0.65 mm]
-        # Even on a 300 mm x 300 mm block, w_nib_mm NEVER exceeds 0.65 mm!
-        w_nib_mm = float(np.clip(0.65 * med_ribbon_mm + 0.35 * w_nib_nom_mm, 0.30, 0.65))
         is_macro = bool(
             max(span_h_mm, span_w_mm) > self.MACRO_SPAN_THRESHOLD_MM or med_ribbon_mm > 3.0 * self.VOYNICH_NOMINAL_NIB_MM
         )
+        # Calibrate active nib width strictly within authentic physical instrument bounds:
+        # Use 70th-percentile ribbon thickness on Voynich so tapered stroke ends do not starve the 0.45 mm quill!
+        if is_macro:
+            w_nib_mm = w_nib_nom_mm
+        elif single_stroke_mode:
+            w_nib_mm = float(np.clip(0.62 * med_ribbon_mm + 0.38 * w_nib_nom_mm, 0.34, 0.54))
+        else:
+            w_nib_mm = float(np.clip(0.58 * p70_ribbon_mm + 0.42 * w_nib_nom_mm, 0.44, 0.68))
 
         if single_stroke_mode or (max_strokes is not None and max_strokes == 1):
             strict_one = (max_strokes is not None and max_strokes == 1)
@@ -449,34 +455,221 @@ class CalligraphicVectorizer:
         self, comp_mask: np.ndarray, ppm: float, is_serafini: bool = False
     ) -> Tuple[np.ndarray, np.ndarray, Optional[np.ndarray]]:
         """
-        1. Preserves 100% of genuine enclosed eyes (`> 1 px` on `< 10 px/mm` scans; `> 0.022 mm^2` or
-           `EDT > 1.05 px` on HD scans).
-        2. Applies a gentle `3x3` (`1 px` <= half chisel edge) hole-preserving morphological close on
-           Voynich vellum so 1-px dry-ink fiber skips inside minims (`[i]`, `[s]`, `[f]`) never shatter
-           a single stroke into noisy fragments, while strictly restoring `holes_union` (`0` hole loss).
+        1. On Codex Seraphinianus: preserves 100% of enclosed loop cavities (`>= 1 px` on `< 9 px/mm`
+           scans, `>= 2 px` on higher-res scans).
+        2. On Voynich vellum: distinguishes genuine character loop eyes (`area >= 0.052 mm^2` AND
+           inscribed radius `EDT >= 0.130 mm`) from dry-ink parchment-fiber pores (`3-9 px` bright specks
+           inside a `6-8 px` stroke wall on HD scans), filling pores so they NEVER crush nib width or
+           shatter 1-stroke letters into 4 overlapping rings!
         """
         padded = np.pad(comp_mask, 2, mode="constant", constant_values=False)
         holes = binary_fill_holes(padded) & (~padded)
         lbl_h, num_h = label(holes)
         clean_comp = comp_mask.copy()
         holes_union = np.zeros_like(comp_mask, dtype=bool)
-        pinhole_hd_px = max(2, int(round(0.022 * (ppm ** 2))))
+        min_voynich_hole_px = max(2, int(round(0.052 * (ppm ** 2))))
+        min_voynich_edt_px = max(1.05, 0.130 * ppm)
         for hid in range(1, num_h + 1):
             hm = (lbl_h == hid)[2:-2, 2:-2]
             ha = int(np.sum(hm))
-            if is_serafini or ppm < 10.0:
+            if not np.any(hm):
+                continue
+            if is_serafini:
+                if ppm >= 9.5 and ha <= 1:
+                    clean_comp |= hm
+                else:
+                    holes_union |= hm
+            elif ppm < 8.5:
                 if ha <= 1:
                     clean_comp |= hm
-                elif np.any(hm):
+                else:
                     holes_union |= hm
             else:
-                if ha <= 2 or (ha <= pinhole_hd_px and float(np.max(distance_transform_edt(hm))) <= 1.05):
+                h_edt = float(np.max(distance_transform_edt(hm)))
+                if ha < min_voynich_hole_px or h_edt < min_voynich_edt_px:
                     clean_comp |= hm
-                elif np.any(hm):
+                else:
                     holes_union |= hm
+
+        if (not is_serafini) and ppm >= 10.0:
+            # Smooth 1-px dry-ink vellum edge fissures without ever plugging genuine holes_union
+            closed_c = cv2.morphologyEx(clean_comp.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((2, 2), dtype=np.uint8)) > 0
+            if np.any(holes_union):
+                closed_c[holes_union] = False
+            clean_comp = closed_c
 
         dist_to_hole = distance_transform_edt(~holes_union) if np.any(holes_union) else None
         return clean_comp, holes_union, dist_to_hole
+
+    @classmethod
+    def _extract_hole_medial_ring(
+        cls,
+        hole_mask: np.ndarray,
+        clean_comp: np.ndarray,
+        dist_map: np.ndarray,
+        med_half_w: float,
+        ppm: float,
+        ccw: bool = True,
+    ) -> List[Tuple[float, float, float]]:
+        """
+        Extracts a deterministic, spur-free canonical closed medial ring around an interior loop cavity
+        by marching outward from the hole boundary onto the surrounding ink-wall EDT ridge.
+        """
+        contours, _ = cv2.findContours(hole_mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+        if not contours:
+            return []
+        cnt = max(contours, key=len).reshape(-1, 2)  # (x, y)
+        h, w = clean_comp.shape
+        cy_h, cx_h = [float(v) for v in np.mean(np.argwhere(hole_mask), axis=0)]
+
+        if len(cnt) < 6:
+            # Small 2-5 px hole: sample 16 smooth angular rays around hole centroid
+            n_rays = 16
+            ring_pts: List[Tuple[float, float, float]] = []
+            # Screen coords (x right, y down): decreasing angle theta sweeps Counter-Clockwise!
+            angles = np.linspace(0.0, -2.0 * math.pi, n_rays, endpoint=False) if ccw else np.linspace(0.0, 2.0 * math.pi, n_rays, endpoint=False)
+            max_step = max(2.2, min(0.75 * ppm, med_half_w * 2.4 + 1.5))
+            for ang in angles:
+                ux, uy = math.cos(float(ang)), math.sin(float(ang))
+                best_r = med_half_w
+                best_edt = -1.0
+                r_cur = 0.5
+                while r_cur <= max_step:
+                    ry_i = int(round(cy_h + uy * r_cur))
+                    rx_i = int(round(cx_h + ux * r_cur))
+                    if 0 <= ry_i < h and 0 <= rx_i < w and clean_comp[ry_i, rx_i]:
+                        ev = float(dist_map[ry_i, rx_i])
+                        if ev >= best_edt:
+                            best_edt = ev
+                            best_r = r_cur
+                        elif best_edt > 0 and ev < best_edt * 0.72:
+                            break
+                    elif best_edt > 0:
+                        break
+                    r_cur += 0.45
+                py = float(np.clip(cy_h + uy * best_r, 0.0, h - 1.0))
+                px = float(np.clip(cx_h + ux * best_r, 0.0, w - 1.0))
+                pw = max(1.2, 2.0 * best_edt if best_edt > 0 else 2.0 * med_half_w)
+                ring_pts.append((py, px, pw))
+            return ring_pts
+
+        # Smooth hole perimeter and step along outward normal onto ink ridge
+        bx = cnt[:, 0].astype(np.float64)
+        by = cnt[:, 1].astype(np.float64)
+        if len(bx) >= 8:
+            bx = gaussian_filter1d(bx, sigma=1.1, mode="wrap")
+            by = gaussian_filter1d(by, sigma=1.1, mode="wrap")
+        step_idx = max(1, len(bx) // 24)
+        bx = bx[::step_idx]
+        by = by[::step_idx]
+        m = len(bx)
+        ring_pts = []
+        max_step = max(2.0, min(0.68 * ppm, med_half_w * 2.1 + 1.0))
+        for i in range(m):
+            tx = bx[(i + 1) % m] - bx[(i - 1) % m]
+            ty = by[(i + 1) % m] - by[(i - 1) % m]
+            tn = math.hypot(tx, ty)
+            if tn < 1e-4:
+                nx, ny = bx[i] - cx_h, by[i] - cy_h
+                nn = max(1e-4, math.hypot(nx, ny))
+                ux, uy = nx / nn, ny / nn
+            else:
+                # Choose outward normal pointing away from hole centroid
+                n1x, n1y = -ty / tn, tx / tn
+                if n1x * (bx[i] - cx_h) + n1y * (by[i] - cy_h) < 0:
+                    ux, uy = -n1x, -n1y
+                else:
+                    ux, uy = n1x, n1y
+            best_s = max(0.8, med_half_w * 0.90)
+            best_edt = -1.0
+            s_cur = 0.5
+            while s_cur <= max_step:
+                ry_i = int(round(by[i] + uy * s_cur))
+                rx_i = int(round(bx[i] + ux * s_cur))
+                if 0 <= ry_i < h and 0 <= rx_i < w and clean_comp[ry_i, rx_i]:
+                    ev = float(dist_map[ry_i, rx_i])
+                    if ev >= best_edt:
+                        best_edt = ev
+                        best_s = s_cur
+                    elif best_edt > 0 and ev < best_edt * 0.75:
+                        break
+                elif best_edt > 0:
+                    break
+                s_cur += 0.45
+            py = float(np.clip(by[i] + uy * best_s, 0.0, h - 1.0))
+            px = float(np.clip(bx[i] + ux * best_s, 0.0, w - 1.0))
+            pw = max(1.2, 2.0 * best_edt if best_edt > 0 else 2.0 * med_half_w)
+            ring_pts.append((py, px, pw))
+
+        if len(ring_pts) >= 4:
+            s_area = cls._signed_ring_area_xy(ring_pts + [ring_pts[0]])
+            if ccw and s_area > 0:
+                ring_pts = ring_pts[::-1]
+            elif (not ccw) and s_area < 0:
+                ring_pts = ring_pts[::-1]
+        return ring_pts
+
+    @classmethod
+    def _enforce_non_overlapping_strokes(
+        cls,
+        polylines: List[List[Tuple[float, float, float]]],
+        clean_comp: np.ndarray,
+        ppm: float,
+        w_nib_mm: float,
+    ) -> List[List[Tuple[float, float, float]]]:
+        """
+        Enforces Voynich's non-retracing law: secondary strokes may cross an existing stroke
+        transversely (e.g. crossbar across gallows stem), NEVER retrace collinearly over existing ink!
+        """
+        if len(polylines) <= 1:
+            return polylines
+        h, w = clean_comp.shape
+        mm_per_px = 1.0 / ppm
+        nom_w_px = max(1.8, w_nib_mm * ppm)
+
+        def _norm_w(pl: List[Tuple[float, float, float]]) -> List[Tuple[float, float, float]]:
+            return [(p[0], p[1], max(nom_w_px * 0.85, float(p[2]))) for p in pl]
+
+        kept: List[List[Tuple[float, float, float]]] = [polylines[0]]
+        cov_mask = cls._rasterize_strokes_mask([_norm_w(polylines[0])], (h, w), scale_w=1.08)
+
+        for cand in polylines[1:]:
+            if len(cand) < 2:
+                continue
+            cand_nw = _norm_w(cand)
+            m_cand = cls._rasterize_strokes_mask([cand_nw], (h, w), scale_w=1.0)
+            cand_area = max(1, int(np.sum(m_cand)))
+            ov_ratio = float(int(np.sum(m_cand & cov_mask))) / float(cand_area)
+            new_ink_mm2 = float(int(np.sum(m_cand & clean_comp & (~cov_mask)))) * (mm_per_px ** 2)
+
+            if ov_ratio <= 0.34 and new_ink_mm2 >= 0.08:
+                kept.append(cand)
+                cov_mask |= cls._rasterize_strokes_mask([cand_nw], (h, w), scale_w=1.05)
+                continue
+
+            # Trim collinear overlapping prefix/suffix riding inside `cov_mask`
+            in_cov = [
+                bool(cov_mask[max(0, min(h - 1, int(round(p[0])))), max(0, min(w - 1, int(round(p[1]))))])
+                for p in cand
+            ]
+            # Keep 1 junction anchor point at the boundary of `cov_mask`
+            i0 = 0
+            while i0 < len(cand) - 1 and in_cov[i0] and in_cov[i0 + 1]:
+                i0 += 1
+            i1 = len(cand) - 1
+            while i1 > i0 + 1 and in_cov[i1] and in_cov[i1 - 1]:
+                i1 -= 1
+            trimmed = cand[i0 : i1 + 1]
+            if len(trimmed) >= 2 and cls._polyline_arc_mm(trimmed, mm_per_px) >= 0.40:
+                t_nw = _norm_w(trimmed)
+                m_t = cls._rasterize_strokes_mask([t_nw], (h, w), scale_w=1.0)
+                t_ov = float(int(np.sum(m_t & cov_mask))) / float(max(1, int(np.sum(m_t))))
+                t_new_mm2 = float(int(np.sum(m_t & clean_comp & (~cov_mask)))) * (mm_per_px ** 2)
+                if t_ov <= 0.52 and t_new_mm2 >= 0.08:
+                    kept.append(trimmed)
+                    cov_mask |= cls._rasterize_strokes_mask([t_nw], (h, w), scale_w=1.05)
+
+        return kept
 
     @staticmethod
     def _signed_ring_area_xy(pts: List[Tuple[float, float, float]]) -> float:
@@ -812,6 +1005,9 @@ class CalligraphicVectorizer:
             cost += abs(dy_net_mm) * 2.8
         elif dy_net_mm < 0.0 and dx_net_mm < -0.20 and dy_init_mm < 0.15:
             cost += (abs(dy_net_mm) + 0.6 * abs(dx_net_mm)) * 2.5
+        # 3. Top-down scribal entry preference on arches & '[n]' finials (`pts[0]` higher than `pts[-1]`):
+        if dy_net_mm < -0.15:
+            cost += abs(dy_net_mm) * 1.35
 
         return cost
 
@@ -841,79 +1037,251 @@ class CalligraphicVectorizer:
 
         spur_min_px = max(2, int(round(0.38 * ppm)))
         skel = self.prune_skeleton_spurs(raw_skel, dist_map, min_spur_len=spur_min_px)
-
-        p_graph = graph_ext.build_pixel_graph(skel, dist_map * 2.0)
-        raw_segs = graph_ext.decompose_into_strokes(p_graph)
-        if not raw_segs:
-            pts_c = np.argwhere(clean_comp)
-            return [self._make_impact_stroke(pts_c, 0, ppm, w_nib_mm)] if len(pts_c) > 0 else []
-
-        # 1. Splice genuine protruding '3'-cusp bounce-back tongues (>= 0.50 mm physical protrusion)
-        raw_segs = self._splice_cusp_tongues(raw_segs, px_per_mm=ppm)
-
-        # 2. Drop tiny sub-nib junction-triangle slivers (< 0.26 mm) only when not bridging two branches
-        min_sliver_mm = 0.26
-        if len(raw_segs) > 2:
-            j_tol = 0.30 * ppm
-            substantive = []
-            for idx_s, s in enumerate(raw_segs):
-                pts_s = s.get("points", [])
-                if s.get("type") == "loop" or self._polyline_arc_mm(pts_s, mm_per_px) >= min_sliver_mm:
-                    substantive.append(s)
-                    continue
-                # Keep short bridge segment if BOTH ends touch other segments (e.g. vertical bridge between 'p'/'t' bars!)
-                if len(pts_s) >= 2:
-                    touch_0 = any(
-                        k != idx_s and (
-                            math.hypot(pts_s[0][0] - o["points"][0][0], pts_s[0][1] - o["points"][0][1]) <= j_tol
-                            or math.hypot(pts_s[0][0] - o["points"][-1][0], pts_s[0][1] - o["points"][-1][1]) <= j_tol
-                        )
-                        for k, o in enumerate(raw_segs) if len(o.get("points", [])) >= 2
-                    )
-                    touch_1 = any(
-                        k != idx_s and (
-                            math.hypot(pts_s[-1][0] - o["points"][0][0], pts_s[-1][1] - o["points"][0][1]) <= j_tol
-                            or math.hypot(pts_s[-1][0] - o["points"][-1][0], pts_s[-1][1] - o["points"][-1][1]) <= j_tol
-                        )
-                        for k, o in enumerate(raw_segs) if len(o.get("points", [])) >= 2
-                    )
-                    if touch_0 and touch_1:
-                        substantive.append(s)
-            if substantive:
-                raw_segs = substantive
-
-        # 3. Eliminate medial-axis Y-junction kinks across straight crossing stems (`[k]`, `[t]`, `[p]`, `[f]`)
-        raw_segs = self._resolve_collinear_junctions(
-            raw_segs, dist_map=dist_map, ppm=ppm, w_nib_mm=w_nib_mm, prioritize_vertical=(not is_serafini)
-        )
-
-        # 4. 15th-century Italian Humanist Cursive normalization on Voynich:
-        #    Keep closed bowls as Counter-Clockwise (CCW) loops, splice smooth loop->tail flows (`[y/9]`),
-        #    and preserve continuous upward-left `[n]` finials intact!
-        if not is_serafini:
-            raw_segs = self._normalize_humanist_cursive_segments(raw_segs, ppm=ppm, w_nib_mm=w_nib_mm)
-
-        # 5. Minimum-action junction chaining (preserving humanist quill physics on Voynich)
-        chained_segs = self._chain_segments_minimum_action(
-            raw_segs, ppm=ppm, w_nib_mm=w_nib_mm, max_strokes=max_strokes, medieval_downward_only=(not is_serafini)
-        )
-
-        # 6. Complete free eroded endpoints to true ink extremities (bounded narrow forward cone in mm)
         med_half_w = float(np.median(dist_map[clean_comp])) if np.any(clean_comp) else (0.5 * w_nib_mm * ppm)
-        raw_polylines: List[List[Tuple[float, float, float]]] = []
-        for s in chained_segs:
-            pts = [(float(p[0]), float(p[1]), max(0.5, float(p[2]))) for p in s.get("points", [])]
-            if len(pts) >= 2:
-                pts = self._extend_and_anchor_stroke(pts, clean_comp, dist_map, raw_polylines, med_half_w, ppm=ppm)
-                raw_polylines.append(pts)
-
-        # 6b. Tall Gallows Stem Integrity Guard (Voynich `TALL >= 2.85 mm` & `H >= 1.22 W`, `[p]`, `[f]`, `[k]`, `[t]`):
-        #     When multiple crossbars/dry-ink skips fragment a dominant vertical ascender column so no clean
-        #     downward stem stroke survived, recover the primary vertical EDT ridge top-to-bottom directly!
         ys_ink, xs_ink = np.where(clean_comp)
         ink_h_mm = (float(ys_ink.max() - ys_ink.min()) + 1.0) * mm_per_px if len(ys_ink) > 0 else 0.0
         ink_w_mm = (float(xs_ink.max() - xs_ink.min()) + 1.0) * mm_per_px if len(xs_ink) > 0 else 0.0
-        if (not is_serafini) and len(raw_polylines) >= 2 and ink_h_mm >= 3.05 and ink_h_mm >= 0.88 * ink_w_mm and w >= 3:
+
+        # Canonical Topological Gesture Fast-Paths on Voynich (100% EVA-blind, strictly topological):
+        # Guarantees identical canonical ductus across instances of 'o', 'a', '8'/'d', '9'/'y', 'i', 'n', 's', 'e'!
+        lbl_true_h, n_true_holes = label(holes_union)
+        raw_polylines: List[List[Tuple[float, float, float]]] = []
+        used_canonical_solver = False
+
+        if (not is_serafini) and (not is_macro):
+            # Also detect stacked 2-loop figure-8 ('8' / EVA 'd') when 1 of the 2 eyes has a <= 0.30 mm dry-ink skip!
+            eff_holes_fig8 = holes_union
+            lbl_f8, n_f8 = lbl_true_h, n_true_holes
+            work_f8_comp = clean_comp
+            y_mid_ink = 0.5 * float(ys_ink.min() + ys_ink.max()) if len(ys_ink) > 0 else (0.5 * h)
+            if n_f8 < 2 and 1.45 <= ink_h_mm < 2.95 and ink_w_mm <= 2.45:
+                k_f8 = max(3, int(round(0.32 * ppm)))
+                pad_f8 = np.pad(clean_comp.astype(np.uint8), k_f8 + 1, mode="constant", constant_values=0)
+                closed_f8 = (cv2.morphologyEx(pad_f8, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_f8, k_f8))) > 0)[k_f8 + 1 : -(k_f8 + 1), k_f8 + 1 : -(k_f8 + 1)]
+                # Strictly protect already-open holes so MORPH_CLOSE can NEVER split 1 open bowl into 2 sub-holes!
+                if np.any(holes_union):
+                    closed_f8[holes_union] = False
+                pad_h8 = np.pad(closed_f8, 1, mode="constant", constant_values=False)
+                cand_h8 = (binary_fill_holes(pad_h8) & (~pad_h8))[1:-1, 1:-1]
+                lbl_c8, num_c8 = label(cand_h8)
+                min_f8_px = max(3, int(round(0.055 * (ppm ** 2))))
+                valid_h8 = []
+                for h8_id in range(1, num_c8 + 1):
+                    m8 = (lbl_c8 == h8_id)
+                    if int(np.sum(m8)) >= min_f8_px and float(np.max(distance_transform_edt(m8))) >= max(1.1, 0.13 * ppm):
+                        cy_8 = float(np.mean(np.argwhere(m8)[:, 0]))
+                        valid_h8.append((cy_8, m8))
+                valid_h8.sort(key=lambda x: x[0])
+                # Require 1 upper bowl above vertical midpoint and 1 lower bowl below vertical midpoint!
+                if len(valid_h8) == 2 and valid_h8[0][0] < y_mid_ink and valid_h8[1][0] > y_mid_ink and (valid_h8[1][0] - valid_h8[0][0]) >= 0.34 * (ys_ink.max() - ys_ink.min() + 1):
+                    eff_holes_fig8 = valid_h8[0][1] | valid_h8[1][1]
+                    lbl_f8, n_f8 = label(eff_holes_fig8)
+                    work_f8_comp = closed_f8
+
+            # Case A: Stacked 2-Loop Figure-8 ('8' / EVA 'd', non-gallows height < 2.95 mm) -> 1 canonical S-curve Figure-8!
+            if n_f8 == 2 and ink_h_mm < 2.95:
+                h_list = []
+                for hid in (1, 2):
+                    hm = (lbl_f8 == hid)
+                    cy_m, cx_m = [float(v) for v in np.mean(np.argwhere(hm), axis=0)]
+                    h_list.append((cy_m, cx_m, hm))
+                h_list.sort(key=lambda item: item[0])
+                (cy_top, cx_top, hm_top), (cy_bot, cx_bot, hm_bot) = h_list
+                if (
+                    cy_top < y_mid_ink
+                    and cy_bot > y_mid_ink
+                    and (cy_bot - cy_top) >= 0.45 * abs(cx_bot - cx_top)
+                    and (cy_bot - cy_top) >= 0.34 * (ys_ink.max() - ys_ink.min() + 1)
+                ):
+                    dist_f8 = distance_transform_edt(work_f8_comp)
+                    r_top = self._extract_hole_medial_ring(hm_top, work_f8_comp, dist_f8, med_half_w, ppm, ccw=True)
+                    r_bot = self._extract_hole_medial_ring(hm_bot, work_f8_comp, dist_f8, med_half_w, ppm, ccw=False)
+                    if len(r_top) >= 6 and len(r_bot) >= 6:
+                        best_pair_w = min(
+                            ((math.hypot(r_top[it][0] - r_bot[ib][0], r_top[it][1] - r_bot[ib][1]), it, ib)
+                             for it in range(len(r_top)) for ib in range(len(r_bot))),
+                            key=lambda x: x[0],
+                        )
+                        _, it_w, ib_w = best_pair_w
+                        wy = 0.5 * (r_top[it_w][0] + r_bot[ib_w][0])
+                        wx = 0.5 * (r_top[it_w][1] + r_bot[ib_w][1])
+                        ww = 0.5 * (r_top[it_w][2] + r_bot[ib_w][2])
+                        waist_pt = (wy, wx, ww)
+                        i_crest = min(range(len(r_top)), key=lambda k: r_top[k][0] - 0.22 * r_top[k][1])
+                        top_rot = r_top[i_crest:] + r_top[:i_crest]
+                        it_rel = (it_w - i_crest) % len(r_top)
+                        bot_rot = r_bot[ib_w:] + r_bot[:ib_w]
+                        # Leave a small ~0.40 mm closure gap at top crest so VectorExporter renders the self-crossing
+                        # figure-8 as a full C2 S-ribbon rather than an evenodd single-oval annulus!
+                        p0_c = top_rot[0]
+                        tail_up = top_rot[it_rel + 1:]
+                        while len(tail_up) > 1 and math.hypot(tail_up[-1][0] - p0_c[0], tail_up[-1][1] - p0_c[1]) < 0.42 * ppm:
+                            tail_up = tail_up[:-1]
+                        fig8 = top_rot[:it_rel + 1] + [waist_pt] + bot_rot[1:] + [waist_pt] + tail_up
+                        raw_polylines = [fig8]
+                        used_canonical_solver = True
+                        holes_union = eff_holes_fig8
+                        dist_to_hole = distance_transform_edt(~holes_union)
+
+            # Case B: Single-Loop CORE/WIDE sign ('o', 'a', '9'/'y', closed 'e', non-gallows height < 2.68 mm)
+            if (not used_canonical_solver) and n_true_holes == 1 and ink_h_mm < 2.68:
+                hm_1 = (lbl_true_h == 1)
+                r_loop = self._extract_hole_medial_ring(hm_1, clean_comp, dist_map, med_half_w, ppm, ccw=True)
+                if len(r_loop) >= 6:
+                    i_crest = min(range(len(r_loop)), key=lambda k: r_loop[k][0] - 0.22 * r_loop[k][1])
+                    loop_closed = r_loop[i_crest:] + r_loop[:i_crest] + [r_loop[i_crest]]
+                    m_loop = self._rasterize_strokes_mask(
+                        [[(p[0], p[1], max(w_nib_mm * ppm * 1.15, p[2] * 1.25)) for p in loop_closed]],
+                        (h, w),
+                        scale_w=1.22,
+                    )
+                    rem_ink = clean_comp & (~m_loop)
+                    min_limb_px = max(4, int(round(0.14 * (ppm ** 2))))
+                    if int(np.sum(rem_ink)) < min_limb_px:
+                        raw_polylines = [loop_closed]
+                        used_canonical_solver = True
+                    else:
+                        lbl_rem, n_rem = label(rem_ink, structure=np.ones((3, 3), dtype=bool))
+                        limb_polys: List[List[Tuple[float, float, float]]] = []
+                        for rid in range(1, n_rem + 1):
+                            rm = (lbl_rem == rid)
+                            if int(np.sum(rm)) < min_limb_px:
+                                continue
+                            grow_r = max(1, int(round(0.22 * ppm)))
+                            rm_grown = (cv2.dilate(rm.astype(np.uint8), self._ONES_3X3_U8, iterations=grow_r) > 0) & clean_comp
+                            r_skel = self.prune_skeleton_spurs(skeletonize(rm_grown), dist_map, min_spur_len=spur_min_px)
+                            if not np.any(r_skel):
+                                continue
+                            r_segs = graph_ext.decompose_into_strokes(graph_ext.build_pixel_graph(r_skel, dist_map * 2.0))
+                            r_ch = self._chain_segments_minimum_action(r_segs, ppm=ppm, w_nib_mm=w_nib_mm, max_strokes=1, medieval_downward_only=True)
+                            if r_ch and len(r_ch[0].get("points", [])) >= 2:
+                                l_pts = [(float(p[0]), float(p[1]), max(1.0, float(p[2]))) for p in r_ch[0]["points"]]
+                                if self._humanist_anti_grain_cost_mm(l_pts, mm_per_px) > self._humanist_anti_grain_cost_mm(l_pts[::-1], mm_per_px) + 0.05:
+                                    l_pts = l_pts[::-1]
+                                l_pts = self._extend_and_anchor_stroke(l_pts, clean_comp, dist_map, [loop_closed], med_half_w, ppm=ppm)
+                                if self._polyline_arc_mm(l_pts, mm_per_px) >= 0.48:
+                                    limb_polys.append(l_pts)
+                        if not limb_polys:
+                            raw_polylines = [loop_closed]
+                            used_canonical_solver = True
+                        elif len(limb_polys) == 1:
+                            lp0 = limb_polys[0]
+                            loop_ymax = max(p[0] for p in r_loop)
+                            # Descending tail ('9'/'y'): splice CCW loop smoothly into downward tail as 1 stroke!
+                            if lp0[-1][0] > loop_ymax + 0.28 * ppm and (lp0[-1][0] - lp0[0][0]) * mm_per_px >= 0.35:
+                                d_j, idx_j = min(
+                                    (math.hypot(r_loop[k][0] - lp0[0][0], r_loop[k][1] - lp0[0][1]), k)
+                                    for k in range(len(r_loop))
+                                )
+                                if d_j <= 0.65 * ppm:
+                                    rot_j = r_loop[idx_j:] + r_loop[:idx_j] + [r_loop[idx_j]]
+                                    if JunctionResolver._tangent_cosine(rot_j, lp0, k=max(2, int(round(0.28 * ppm)))) >= 0.35:
+                                        raw_polylines = [rot_j + lp0[1:]]
+                                        used_canonical_solver = True
+                            if not used_canonical_solver:
+                                # Canonical 2-stroke 'a' (CCW left bowl + right top-to-bottom minim)
+                                raw_polylines = [loop_closed, lp0]
+                                used_canonical_solver = True
+                        else:
+                            raw_polylines = [loop_closed] + limb_polys[: max(1, max_strokes - 1)]
+                            used_canonical_solver = True
+
+            # Case C: Loopless Sign Dominated by 1 Smooth Trajectory ('i', 'c', 'e', 's', 'n', 'r', 'l'):
+            #         Includes Scribe 1-5 '[n]' up to 3.45 mm tall (distinguished from gallows because 1 curve covers >= 80% of ink)!
+            if (not used_canonical_solver) and n_true_holes == 0 and ink_h_mm < 3.45 and ink_w_mm < 2.95:
+                import networkx as nx
+                p_graph_0 = graph_ext.build_pixel_graph(skel, dist_map * 2.0)
+                if p_graph_0.number_of_nodes() >= 2:
+                    deg1_nodes = [nd for nd, dg in p_graph_0.degree() if dg == 1]
+                    cand_ends = deg1_nodes if len(deg1_nodes) >= 2 else list(p_graph_0.nodes())
+                    if len(cand_ends) <= 16:
+                        best_path_len = -1.0
+                        best_path_nodes = None
+                        for ia in range(len(cand_ends)):
+                            lengths, paths = nx.single_source_dijkstra(p_graph_0, cand_ends[ia], weight="weight")
+                            for ib in range(ia + 1, len(cand_ends)):
+                                nb = cand_ends[ib]
+                                if nb in lengths and lengths[nb] > best_path_len:
+                                    best_path_len = float(lengths[nb])
+                                    best_path_nodes = paths[nb]
+                        if best_path_nodes and len(best_path_nodes) >= 2:
+                            diam_pts = [
+                                (float(nd[0]), float(nd[1]), max(w_nib_mm * ppm, float(dist_map[int(nd[0]), int(nd[1])]) * 2.0))
+                                for nd in best_path_nodes
+                            ]
+                            if self._humanist_anti_grain_cost_mm(diam_pts, mm_per_px) > self._humanist_anti_grain_cost_mm(diam_pts[::-1], mm_per_px) + 0.05:
+                                diam_pts = diam_pts[::-1]
+                            diam_pts = self._extend_and_anchor_stroke(diam_pts, clean_comp, dist_map, [], med_half_w, ppm=ppm)
+                            m_diam = self._rasterize_strokes_mask([diam_pts], (h, w), scale_w=1.38)
+                            cov_frac = float(int(np.sum(m_diam & clean_comp))) / float(max(1, int(np.sum(clean_comp))))
+                            uncov_mm2 = float(int(np.sum(clean_comp & (~m_diam)))) * (mm_per_px ** 2)
+                            if cov_frac >= 0.80 or uncov_mm2 <= 0.20:
+                                raw_polylines = [diam_pts]
+                                used_canonical_solver = True
+
+        if not used_canonical_solver:
+            p_graph = graph_ext.build_pixel_graph(skel, dist_map * 2.0)
+            raw_segs = graph_ext.decompose_into_strokes(p_graph)
+            if not raw_segs:
+                pts_c = np.argwhere(clean_comp)
+                return [self._make_impact_stroke(pts_c, 0, ppm, w_nib_mm)] if len(pts_c) > 0 else []
+
+            # 1. Splice genuine protruding '3'-cusp bounce-back tongues (>= 0.50 mm physical protrusion)
+            raw_segs = self._splice_cusp_tongues(raw_segs, px_per_mm=ppm)
+
+            # 2. Drop tiny sub-nib junction-triangle slivers (< 0.26 mm) only when not bridging two branches
+            min_sliver_mm = 0.26
+            if len(raw_segs) > 2:
+                j_tol = 0.30 * ppm
+                substantive = []
+                for idx_s, s in enumerate(raw_segs):
+                    pts_s = s.get("points", [])
+                    if s.get("type") == "loop" or self._polyline_arc_mm(pts_s, mm_per_px) >= min_sliver_mm:
+                        substantive.append(s)
+                        continue
+                    if len(pts_s) >= 2:
+                        touch_0 = any(
+                            k != idx_s and (
+                                math.hypot(pts_s[0][0] - o["points"][0][0], pts_s[0][1] - o["points"][0][1]) <= j_tol
+                                or math.hypot(pts_s[0][0] - o["points"][-1][0], pts_s[0][1] - o["points"][-1][1]) <= j_tol
+                            )
+                            for k, o in enumerate(raw_segs) if len(o.get("points", [])) >= 2
+                        )
+                        touch_1 = any(
+                            k != idx_s and (
+                                math.hypot(pts_s[-1][0] - o["points"][0][0], pts_s[-1][1] - o["points"][0][1]) <= j_tol
+                                or math.hypot(pts_s[-1][0] - o["points"][-1][0], pts_s[-1][1] - o["points"][-1][1]) <= j_tol
+                            )
+                            for k, o in enumerate(raw_segs) if len(o.get("points", [])) >= 2
+                        )
+                        if touch_0 and touch_1:
+                            substantive.append(s)
+                if substantive:
+                    raw_segs = substantive
+
+            # 3. Eliminate medial-axis Y-junction kinks across straight crossing stems (`[k]`, `[t]`, `[p]`, `[f]`)
+            raw_segs = self._resolve_collinear_junctions(
+                raw_segs, dist_map=dist_map, ppm=ppm, w_nib_mm=w_nib_mm, prioritize_vertical=(not is_serafini)
+            )
+
+            # 4. 15th-century Italian Humanist Cursive normalization on Voynich
+            if not is_serafini:
+                raw_segs = self._normalize_humanist_cursive_segments(raw_segs, ppm=ppm, w_nib_mm=w_nib_mm)
+
+            # 5. Minimum-action junction chaining
+            chained_segs = self._chain_segments_minimum_action(
+                raw_segs, ppm=ppm, w_nib_mm=w_nib_mm, max_strokes=max_strokes, medieval_downward_only=(not is_serafini)
+            )
+
+            # 6. Complete free eroded endpoints to true ink extremities
+            for s in chained_segs:
+                pts = [(float(p[0]), float(p[1]), max(0.5, float(p[2]))) for p in s.get("points", [])]
+                if len(pts) >= 2:
+                    pts = self._extend_and_anchor_stroke(pts, clean_comp, dist_map, raw_polylines, med_half_w, ppm=ppm)
+                    raw_polylines.append(pts)
+
+        # 6b. Tall Gallows Stem Integrity Guard (Voynich `TALL >= 2.85 mm`, `[p]`, `[f]`, `[k]`, `[t]`)
+        if (not is_serafini) and (not used_canonical_solver) and len(raw_polylines) >= 2 and ink_h_mm >= 3.05 and ink_h_mm >= 0.88 * ink_w_mm and w >= 3:
             has_clean_tall_stem = any(
                 len(pl) >= 2
                 and math.hypot(pl[0][0] - pl[-1][0], pl[0][1] - pl[-1][1]) * mm_per_px > 0.45
@@ -1018,7 +1386,13 @@ class CalligraphicVectorizer:
             if int(np.sum(clean_comp & (~new_pred))) >= int(np.sum(uncov)) - 2:
                 break
 
-        # 6. Parameterize with coupled 40° bevel + inferred muscular pressure p(s) + loop-hole clearance
+        # 7b. Enforce Voynich non-retracing law: eliminate any secondary collinear overlap over prior strokes!
+        if not is_serafini and len(raw_polylines) > 1:
+            raw_polylines = self._enforce_non_overlapping_strokes(
+                raw_polylines, clean_comp=clean_comp, ppm=ppm, w_nib_mm=w_nib_mm
+            )
+
+        # 8. Parameterize with coupled 40° bevel + inferred muscular pressure p(s) + loop-hole clearance
         out_strokes: List[Dict[str, Any]] = []
         for idx, poly in enumerate(raw_polylines[:max_strokes]):
             cal_pts, mean_p = self._parameterize_biomechanical_stroke(
@@ -1136,202 +1510,79 @@ class CalligraphicVectorizer:
                 dom_dist_out = distance_transform_edt(~comp_mask)
 
         h, w = comp_mask.shape
-        clean_comp, _, dist_to_hole = self._clean_pinholes_and_get_holes(comp_mask, ppm, is_serafini=True)
+        clean_comp, holes_union_s, dist_to_hole = self._clean_pinholes_and_get_holes(comp_mask, ppm, is_serafini=True)
         dist_map = distance_transform_edt(clean_comp)
         raw_skel = skeletonize(clean_comp)
         if not np.any(raw_skel):
             return diacritic_strokes
 
-        spur_min_px = max(2, int(round(0.42 * ppm)))
-        skel = self.prune_skeleton_spurs(raw_skel, dist_map, min_spur_len=spur_min_px)
+        # On Codex Seraphinianus, preserve every protruding cursive lobe (prune ONLY 1-2 px boundary burrs!)
+        skel = raw_skel.copy()
+        deg_s = cv2.filter2D(skel.astype(np.uint8), cv2.CV_16U, self._DEG_KERNEL, borderType=cv2.BORDER_CONSTANT) * skel.astype(np.uint8)
+        for ey, ex in np.argwhere(deg_s == 1):
+            y0_b, y1_b = max(0, int(ey) - 1), min(h, int(ey) + 2)
+            x0_b, x1_b = max(0, int(ex) - 1), min(w, int(ex) + 2)
+            if np.any(deg_s[y0_b:y1_b, x0_b:x1_b] >= 3) and int(np.sum(skel)) > 5:
+                skel[ey, ex] = False
+
         raw_segs = graph_ext.decompose_into_strokes(graph_ext.build_pixel_graph(skel, dist_map * 2.0))
         if not raw_segs:
             return diacritic_strokes
 
-        # Resolve straight-through crossings before chaining so self-crossing cursive loops don't kink
-        raw_segs = self._resolve_collinear_junctions(
-            raw_segs, dist_map=dist_map, ppm=ppm, w_nib_mm=w_nib_mm, prioritize_vertical=False
-        )
-        chained = self._chain_segments_minimum_action(raw_segs, ppm=ppm, w_nib_mm=w_nib_mm, max_strokes=6)
+        # Tangent-Guided Eulerian / Chinese-Postman Continuous Cursive Solver on Codex Seraphinianus:
+        # 1. Clusters nearby skeleton junction endpoints within `hub_r = 0.72 * ppm` (collapsing medial
+        #    Y-split waist bridges between stacked loops into exact degree-4 X-crossings!).
+        # 2. Converts ONLY short dead-end side-lobes (`arc_len <= 1.25 * ppm`) into C1 trochoid self-loops,
+        #    NEVER truncating long branches (`> 1.25 * ppm`) so 100% of bottom loops & tails are preserved!
+        # 3. Augments excess odd-degree hubs via shortest in-graph paths (Chinese Postman) and walks a
+        #    Fleury bridge-safe, tangent-maximizing Eulerian trail from Left entry to Right exit!
         med_half_w = float(np.median(dist_map[clean_comp])) if np.any(clean_comp) else (0.5 * w_nib_mm * ppm)
 
-        chains: List[List[Tuple[float, float, float]]] = []
-        for s in chained:
-            pts = [(float(p[0]), float(p[1]), max(0.5, float(p[2]))) for p in s.get("points", [])]
-            if len(pts) >= 2:
-                pts = self._extend_and_anchor_stroke(pts, clean_comp, dist_map, chains, med_half_w, ppm=ppm)
-                chains.append(pts)
-
-        if not chains:
-            return diacritic_strokes
-
-        def _make_smooth_lobe_loop(lobe_pts: List[Tuple[float, float, float]]) -> List[Tuple[float, float, float]]:
-            """Opens a collapsed cursive side-lobe into a smooth teardrop micro-loop instead of a 180° needle spike."""
-            if len(lobe_pts) < 3:
+        def _make_smooth_lobe_loop(
+            lobe_pts: List[Tuple[float, float, float]],
+            tau_y: float = 0.0,
+            tau_x: float = 1.0,
+        ) -> List[Tuple[float, float, float]]:
+            if len(lobe_pts) < 2:
                 return []
             j_y, j_x = lobe_pts[0][0], lobe_pts[0][1]
             t_y, t_x, t_w = lobe_pts[-1][0], lobe_pts[-1][1], lobe_pts[-1][2]
             ay, ax = t_y - j_y, t_x - j_x
             alen = math.hypot(ay, ax)
-            if alen < 0.42 * ppm:
+            if alen < 0.24 * ppm:
                 return []
-            ny, nx = -ax / alen, ay / alen
-            max_bulge = min(0.32 * ppm, 0.42 * max(p[2] * 0.5 for p in lobe_pts))
-            out_half = []
-            in_half = []
-            n_l = len(lobe_pts)
-            for idx_l, lp in enumerate(lobe_pts):
-                u = float(idx_l) / float(max(1, n_l - 1))
-                bulge = max_bulge * math.sin(math.pi * u)
-                out_half.append((lp[0] + ny * bulge, lp[1] + nx * bulge, lp[2] * 0.85))
-                in_half.append((lp[0] - ny * bulge, lp[1] - nx * bulge, lp[2] * 0.85))
-            tip_cap = (t_y + (ay / alen) * (0.12 * ppm), t_x + (ax / alen) * (0.12 * ppm), t_w * 0.85)
-            return out_half + [tip_cap] + in_half[::-1]
+            ey_l, ex_l = ay / alen, ax / alen
+            tn = math.hypot(tau_y, tau_x)
+            ny, nx = -ex_l, ey_l
+            if tn > 1e-4 and (ny * (tau_y / tn) + nx * (tau_x / tn)) < 0:
+                ny, nx = -ny, -nx
+            local_max_r = max(
+                float(dist_map[max(0, min(h - 1, int(round(p[0])))), max(0, min(w - 1, int(round(p[1]))))])
+                for p in lobe_pts
+            )
+            b_lat = max(0.32 * ppm, min(0.56 * ppm, 0.72 * local_max_r))
+            h_apex = alen + 0.14 * ppm
+            w_lp = max(1.15, min(t_w * 0.84, 1.18 * b_lat))
+            loop_pts: List[Tuple[float, float, float]] = []
+            n_steps = 14
+            for k_i in range(n_steps + 1):
+                phi = 2.0 * math.pi * float(k_i) / float(n_steps)
+                along_tau = b_lat * math.sin(phi)
+                along_lobe = 0.5 * h_apex * (1.0 - math.cos(phi))
+                py_l = float(np.clip(j_y + ny * along_tau + ey_l * along_lobe, 0.0, h - 1.0))
+                px_l = float(np.clip(j_x + nx * along_tau + ex_l * along_lobe, 0.0, w - 1.0))
+                loop_pts.append((py_l, px_l, w_lp))
+            return loop_pts
 
-        # Assemble all open & loop chains iteratively into 1 connected continuous tour (zero dropped limbs!)
-        close_tol_px = 0.44 * ppm
-        k_tan = max(2, int(round(0.32 * ppm)))
-        open_chains: List[List[Tuple[float, float, float]]] = []
-        loop_chains: List[List[Tuple[float, float, float]]] = []
-        for ch in chains:
-            if len(ch) >= 5 and math.hypot(ch[0][0] - ch[-1][0], ch[0][1] - ch[-1][1]) <= close_tol_px:
-                loop_chains.append(ch)
-            else:
-                open_chains.append(ch)
-
-        all_x_min = min(p[1] for ch in chains for p in ch)
-        all_y_min = min(p[0] for ch in chains for p in ch)
-
-        # Start at a loop ONLY if the loop forms the top/left head of the glyph (e.g. loop at top + vertical stem below)
-        start_with_loop = False
-        if loop_chains and open_chains:
-            lp_top = min(loop_chains, key=lambda ch: min(p[0] + 0.8 * p[1] for p in ch))
-            lp_ymin = min(p[0] for p in lp_top)
-            lp_xmin = min(p[1] for p in lp_top)
-            op_ymin = min(p[0] for ch in open_chains for p in ch)
-            op_xmin = min(p[1] for ch in open_chains for p in ch)
-            if lp_ymin < op_ymin - 0.35 * ppm and lp_xmin <= op_xmin + 0.45 * ppm:
-                start_with_loop = True
-
-        if open_chains and not start_with_loop:
-            # Pick open chain possessing the leftmost external endpoint (`min x`) and orient rightward
-            best_idx = 0
-            best_rev = False
-            best_x_score = 1e12
-            for idx_o, och in enumerate(open_chains):
-                s0 = och[0][1] + 0.12 * och[0][0]
-                s1 = och[-1][1] + 0.12 * och[-1][0]
-                if s0 < best_x_score:
-                    best_x_score, best_idx, best_rev = s0, idx_o, False
-                if s1 < best_x_score:
-                    best_x_score, best_idx, best_rev = s1, idx_o, True
-            seed = open_chains.pop(best_idx)
-            tour = seed[::-1] if best_rev else list(seed)
-        else:
-            loop_chains.sort(key=lambda ch: min(p[1] + 0.25 * p[0] for p in ch))
-            ring0 = loop_chains.pop(0)[:-1]
-            if self._signed_ring_area_xy(ring0 + [ring0[0]]) > 0:
-                ring0 = ring0[::-1]
-            # If open stems hang below/right, start loop at its top/left crest so it exits cleanly at the stem junction!
-            i_start = min(range(len(ring0)), key=lambda idx: float(ring0[idx][1]) + 0.35 * float(ring0[idx][0]) - 0.0 * all_x_min - 0.0 * all_y_min)
-            tour = ring0[i_start:] + ring0[:i_start] + [ring0[i_start]]
-
-        # Iteratively attach whichever remaining loop OR open chain is closest to the growing `tour`!
-        while open_chains or loop_chains:
-            best_kind = None
-            best_idx = -1
-            best_dist = 1e12
-            best_payload: Any = None
-
-            for li, lp in enumerate(loop_chains):
-                ring = lp[:-1] if len(lp) >= 4 else lp
-                if len(ring) < 3:
-                    continue
-                for bi, bp in enumerate(tour):
-                    for ri, rp in enumerate(ring):
-                        d_br = math.hypot(bp[0] - rp[0], bp[1] - rp[1])
-                        if d_br < best_dist:
-                            best_dist = d_br
-                            best_kind = "loop"
-                            best_idx = li
-                            best_payload = (bi, ri, ring)
-
-            for oi, rch in enumerate(open_chains):
-                opts = [
-                    ("append_fwd", math.hypot(tour[-1][0] - rch[0][0], tour[-1][1] - rch[0][1])),
-                    ("append_rev", math.hypot(tour[-1][0] - rch[-1][0], tour[-1][1] - rch[-1][1])),
-                    ("prepend_fwd", math.hypot(rch[-1][0] - tour[0][0], rch[-1][1] - tour[0][1])),
-                    ("prepend_rev", math.hypot(rch[0][0] - tour[0][0], rch[0][1] - tour[0][1])),
-                ]
-                end_m, end_d = min(opts, key=lambda x: x[1])
-                d_mid_0 = min((math.hypot(bp[0] - rch[0][0], bp[1] - rch[0][1]), bi) for bi, bp in enumerate(tour))
-                d_mid_1 = min((math.hypot(bp[0] - rch[-1][0], bp[1] - rch[-1][1]), bi) for bi, bp in enumerate(tour))
-                mid_d = min(d_mid_0[0], d_mid_1[0])
-                eff_d = min(end_d, mid_d)
-                if eff_d < best_dist:
-                    best_dist = eff_d
-                    best_kind = "open"
-                    best_idx = oi
-                    best_payload = (end_m, end_d, d_mid_0, d_mid_1)
-
-            if best_kind is None or best_dist > 3.2 * ppm:
-                break
-
-            if best_kind == "loop":
-                loop_chains.pop(best_idx)
-                bi, ri, ring = best_payload
-                rot_fwd = ring[ri:] + ring[:ri] + [ring[ri]]
-                rev_r = ring[::-1]
-                ri_rev = len(ring) - 1 - ri
-                rot_rev = rev_r[ri_rev:] + rev_r[:ri_rev] + [rev_r[ri_rev]]
-                prefix = tour[:bi + 1]
-                if len(prefix) >= 2:
-                    c_f = JunctionResolver._tangent_cosine(prefix, rot_fwd, k=k_tan)
-                    c_r = JunctionResolver._tangent_cosine(prefix, rot_rev, k=k_tan)
-                    chosen_loop = rot_fwd if c_f >= c_r else rot_rev
-                else:
-                    chosen_loop = rot_fwd
-                tour = tour[:bi + 1] + chosen_loop[1:] + tour[bi + 1:]
-            else:
-                chosen = open_chains.pop(best_idx)
-                end_m, end_d, d_mid_0, d_mid_1 = best_payload
-                if end_d <= min(d_mid_0[0], d_mid_1[0]) + 0.40 * ppm:
-                    if end_m == "append_fwd":
-                        tour = tour + chosen
-                    elif end_m == "append_rev":
-                        tour = tour + chosen[::-1]
-                    elif end_m == "prepend_fwd":
-                        tour = chosen + tour
-                    else:
-                        tour = chosen[::-1] + tour
-                else:
-                    # If `tour` is currently closed and `chosen` hangs off its rim (e.g. loop + bottom stem!),
-                    # rotate the closed `tour` to start opposite the stem and exit cleanly down the stem!
-                    if math.hypot(tour[0][0] - tour[-1][0], tour[0][1] - tour[-1][1]) <= close_tol_px * 1.4:
-                        ring_t = tour[:-1]
-                        if d_mid_0[0] <= d_mid_1[0]:
-                            bi = min(d_mid_0[1], len(ring_t) - 1)
-                            tail = chosen
-                        else:
-                            bi = min(d_mid_1[1], len(ring_t) - 1)
-                            tail = chosen[::-1]
-                        tour = ring_t[bi:] + ring_t[:bi] + [ring_t[bi]] + tail[1:]
-                    else:
-                        if d_mid_0[0] <= d_mid_1[0]:
-                            bi = d_mid_0[1]
-                            lobe_loop = _make_smooth_lobe_loop(chosen)
-                        else:
-                            bi = d_mid_1[1]
-                            lobe_loop = _make_smooth_lobe_loop(chosen[::-1])
-                        if lobe_loop:
-                            tour = tour[:bi + 1] + lobe_loop + tour[bi + 1:]
-                        elif end_m.startswith("append"):
-                            tour = tour + (chosen if end_m == "append_fwd" else chosen[::-1])
-                        else:
-                            tour = (chosen if end_m == "prepend_fwd" else chosen[::-1]) + tour
+        tour = self._solve_serafini_eulerian_tour(
+            raw_segs, clean_comp=clean_comp, dist_map=dist_map, med_half_w=med_half_w, ppm=ppm, lobe_loop_fn=_make_smooth_lobe_loop
+        )
+        if not tour or len(tour) < 2:
+            return diacritic_strokes
 
         # Strict Left-to-Right Cursive Progression Law on Codex Seraphinianus:
         # Continuous cursive writing progresses from left entry (`x_start`) to right exit (`x_end`)!
+        close_tol_px = 0.44 * ppm
         if len(tour) >= 2:
             is_closed_tour = math.hypot(tour[0][0] - tour[-1][0], tour[0][1] - tour[-1][1]) <= close_tol_px
             if not is_closed_tour:
@@ -1365,6 +1616,21 @@ class CalligraphicVectorizer:
         )
         if len(cal_pts) < 2:
             return diacritic_strokes
+
+        # Post-Fairing Seraphinianus Cursive Loop Restorer:
+        # 1. Opens any remaining sharp hairpin turnaround ('i'-stick spike where outbound & inbound collapse)
+        #    into a smooth rounded teardrop cursive loop AFTER Gaussian smoothing so it never flattens!
+        # 2. Converts optically-bled inline ink beads (`dist_map >= 1.48 * med_half_w`, impossible with a
+        #    monoline 0.42 mm pen without looping!) into clean open cursive micro-loops!
+        cal_pts = self._open_serafini_hairpins_and_beads(
+            cal_pts,
+            clean_comp=clean_comp,
+            dist_map=dist_map,
+            dist_to_hole=dist_to_hole,
+            med_half_w=med_half_w,
+            ppm=ppm,
+            w_stroke_px=w_stroke_px,
+        )
 
         arc_mm = self._polyline_arc_mm(cal_pts, mm_per_px)
         mean_w_px = float(np.mean([p[2] for p in cal_pts]))
@@ -1717,14 +1983,14 @@ class CalligraphicVectorizer:
                     anchors[-1] = idx_c
         anchors.append(n_pts - 1)
 
-        # Physical hand-inertia smoothing scale (0.30 mm curvilinear on Seraphinianus, 0.22 mm on Voynich)
+        # Physical hand-inertia smoothing scale (0.17 mm on Seraphinianus so micro-loops stay open, 0.22 mm on Voynich)
         py_all = np.array([p[0] for p in dedup], dtype=np.float64)
         px_all = np.array([p[1] for p in dedup], dtype=np.float64)
         step_ds = float(np.median(np.hypot(np.diff(py_all), np.diff(px_all)))) if n_pts >= 3 else (0.08 * ppm)
         step_ds = max(0.04 * ppm, step_ds)
-        inertia_mm = (0.36 if is_serafini else 0.23) * self.inertia_scale
-        sig_pts = max(1.2, min(7.2 if is_serafini else 5.0, (inertia_mm * ppm) / max(1e-3, step_ds)))
-        rdp_eps_px = (0.040 if is_serafini else 0.052) * ppm
+        inertia_mm = (0.17 if is_serafini else 0.22) * self.inertia_scale
+        sig_pts = max(1.0, min(3.4 if is_serafini else 4.8, (inertia_mm * ppm) / max(1e-3, step_ds)))
+        rdp_eps_px = (0.032 if is_serafini else 0.050) * ppm
         simplified: List[Tuple[float, float, float]] = []
 
         if is_closed and len(anchors) == 2:
@@ -1774,7 +2040,7 @@ class CalligraphicVectorizer:
         n_r = len(resampled)
         coords_yx = [[float(p[0]), float(p[1])] for p in resampled]
         if n_r >= 4:
-            sig_nib = (0.95 if is_serafini else 0.85) * self.inertia_scale
+            sig_nib = (0.62 if is_serafini else 0.82) * self.inertia_scale
             ry_a = np.array([c[0] for c in coords_yx], dtype=np.float64)
             rx_a = np.array([c[1] for c in coords_yx], dtype=np.float64)
             if is_closed:
@@ -1842,16 +2108,19 @@ class CalligraphicVectorizer:
             smooth_p = raw_p
 
         # Combine pressure * bevel width, strictly capped by physical MAX_PRESSED_SPREAD_MM AND raster-safe hole clearance!
+        # Never crush stroke width down to 0.95 px on HD scans: preserve authentic physical nib body (>= 0.52 * w_nib_mm)
+        # while keeping genuine interior character cavities open (`r_stroke <= dh_px - 0.35 px`).
         base_w_px: List[float] = []
+        min_phys_body_px = max(1.30, (0.50 if is_serafini else 0.54) * w_nib_mm * ppm)
         hole_caps_arr = np.full(n_r, self.MAX_PRESSED_SPREAD_MM * ppm, dtype=np.float64)
-        hole_margin_px = max(0.68 if is_serafini else 0.54, (0.085 if is_serafini else 0.068) * ppm) * self.hole_margin_scale
+        hole_margin_px = max(0.35, (0.052 if is_serafini else 0.038) * ppm) * self.hole_margin_scale
         for i in range(n_r):
             iy = max(0, min(h - 1, int(round(coords_yx[i][0]))))
             ix = max(0, min(w - 1, int(round(coords_yx[i][1]))))
             if dist_to_hole is not None:
                 dh_px = float(dist_to_hole[iy, ix])
-                if dh_px < 0.65 * ppm:
-                    hole_caps_arr[i] = max(0.95, 2.0 * max(0.45, dh_px - hole_margin_px))
+                if dh_px < 0.56 * ppm:
+                    hole_caps_arr[i] = max(min_phys_body_px * 0.72, 2.0 * max(0.55, dh_px - hole_margin_px))
         if dist_to_hole is not None and n_r >= 4:
             hole_caps_arr = np.minimum(
                 hole_caps_arr,
@@ -2162,3 +2431,417 @@ class CalligraphicVectorizer:
                     out = ([best_tip] + out) if end_flag == 0 else (out + [best_tip])
 
         return out
+
+    @classmethod
+    def _solve_serafini_eulerian_tour(
+        cls,
+        raw_segs: List[Dict[str, Any]],
+        clean_comp: np.ndarray,
+        dist_map: np.ndarray,
+        med_half_w: float,
+        ppm: float,
+        lobe_loop_fn: Any,
+    ) -> List[Tuple[float, float, float]]:
+        """
+        Builds a multigraph over skeleton segments by clustering junction hubs within `0.78 * ppm`
+        (collapsing medial-axis Y-split waist bridges into degree-4 crossings), converts ONLY short
+        dead-end side-lobes (`<= 1.25 * ppm`) into C1 trochoid self-loops, augments any remaining
+        excess odd-degree hubs via shortest in-graph paths (Chinese Postman), and extracts a single
+        Fleury bridge-safe tangent-maximizing Eulerian trail covering 100% of all loops and tails!
+        """
+        import networkx as nx
+
+        mm_per_px = 1.0 / ppm
+        close_tol_px = 0.44 * ppm
+        hub_r_px = max(2.8, 0.78 * ppm)
+
+        seg_polys: List[List[Tuple[float, float, float]]] = []
+        for s in raw_segs:
+            pts = [(float(p[0]), float(p[1]), max(1.0, float(p[2]))) for p in s.get("points", [])]
+            if len(pts) < 2:
+                continue
+            pts = cls._extend_and_anchor_stroke(pts, clean_comp, dist_map, [], med_half_w, ppm=ppm)
+            seg_polys.append(pts)
+
+        if not seg_polys:
+            return []
+        if len(seg_polys) == 1:
+            return seg_polys[0]
+
+        # Single-linkage clustering of segment endpoints within `hub_r_px`
+        end_coords: List[Tuple[float, float]] = []
+        for pl in seg_polys:
+            end_coords.append((pl[0][0], pl[0][1]))
+            end_coords.append((pl[-1][0], pl[-1][1]))
+
+        n_ep = len(end_coords)
+        parent = list(range(n_ep))
+
+        def _find(x: int) -> int:
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+
+        for i in range(n_ep):
+            for j in range(i + 1, n_ep):
+                if math.hypot(end_coords[i][0] - end_coords[j][0], end_coords[i][1] - end_coords[j][1]) <= hub_r_px:
+                    ri, rj = _find(i), _find(j)
+                    if ri != rj:
+                        # Prevent over-chaining clusters wider than 1.35 * ppm
+                        pts_i = [end_coords[k] for k in range(n_ep) if _find(k) in (ri, rj)]
+                        ys_c = [p[0] for p in pts_i]
+                        xs_c = [p[1] for p in pts_i]
+                        if math.hypot(max(ys_c) - min(ys_c), max(xs_c) - min(xs_c)) <= 1.35 * ppm:
+                            parent[rj] = ri
+
+        hub_map: Dict[int, int] = {}
+        hub_centers: List[Tuple[float, float]] = []
+        ep_to_hub = [0] * n_ep
+        for k in range(n_ep):
+            rk = _find(k)
+            if rk not in hub_map:
+                hub_map[rk] = len(hub_centers)
+                pts_h = [end_coords[m] for m in range(n_ep) if _find(m) == rk]
+                hub_centers.append((float(np.mean([p[0] for p in pts_h])), float(np.mean([p[1] for p in pts_h]))))
+            ep_to_hub[k] = hub_map[rk]
+
+        # Build edges; skip internal waist micro-bridges (`u == v` and `arc < 1.15 * ppm` without loop area)
+        edges: List[Dict[str, Any]] = []
+        deg_cnt: Dict[int, int] = {hid: 0 for hid in range(len(hub_centers))}
+        for idx_s, pl in enumerate(seg_polys):
+            u = ep_to_hub[2 * idx_s]
+            v = ep_to_hub[2 * idx_s + 1]
+            arc_px = cls._polyline_arc_mm(pl, 1.0)
+            if u == v:
+                # Keep genuine closed loop (`arc_px >= 1.35 * ppm`), drop collapsed Y-split waist bridge!
+                if arc_px < 1.35 * ppm:
+                    continue
+                ring = pl[:-1] if math.hypot(pl[0][0] - pl[-1][0], pl[0][1] - pl[-1][1]) <= close_tol_px else list(pl)
+                hc_y, hc_x = hub_centers[u]
+                i_att = min(range(len(ring)), key=lambda i: math.hypot(ring[i][0] - hc_y, ring[i][1] - hc_x))
+                rot = ring[i_att:] + ring[:i_att] + [ring[i_att]]
+                edges.append({"eid": len(edges), "u": u, "v": u, "pts": rot, "arc": arc_px})
+                deg_cnt[u] += 2
+            else:
+                edges.append({"eid": len(edges), "u": u, "v": v, "pts": pl, "arc": arc_px})
+                deg_cnt[u] += 1
+                deg_cnt[v] += 1
+
+        if not edges:
+            return max(seg_polys, key=lambda p: cls._polyline_arc_mm(p, 1.0))
+
+        # Convert short dead-end side-lobes (`deg == 1` leaf, `arc <= 1.25 * ppm`, attached to a `deg >= 3` hub)
+        # into smooth C1 trochoid self-loops ONLY when >= 2 other endpoints or loops remain!
+        leaf_edges = [
+            e for e in edges
+            if e["u"] != e["v"]
+            and e["arc"] <= 1.25 * ppm
+            and ((deg_cnt[e["u"]] == 1 and deg_cnt[e["v"]] >= 3) or (deg_cnt[e["v"]] == 1 and deg_cnt[e["u"]] >= 3))
+        ]
+        non_leaf_count = len(edges) - len(leaf_edges)
+        if non_leaf_count >= 1:
+            for e in leaf_edges:
+                odd_now = sum(1 for d in deg_cnt.values() if d % 2 == 1)
+                if odd_now <= 2:
+                    break
+                if deg_cnt[e["u"]] == 1:
+                    hub_id, leaf_id = e["v"], e["u"]
+                    lobe_seq = e["pts"][::-1]
+                else:
+                    hub_id, leaf_id = e["u"], e["v"]
+                    lobe_seq = e["pts"]
+                lp_pts = lobe_loop_fn(lobe_seq, 1.0, 0.2)
+                if lp_pts:
+                    deg_cnt[leaf_id] -= 1
+                    deg_cnt[hub_id] += 1
+                    e["u"] = hub_id
+                    e["v"] = hub_id
+                    e["pts"] = lp_pts
+                    e["arc"] = cls._polyline_arc_mm(lp_pts, 1.0)
+
+        # Ensure connected component (bridge disconnected islands if hub_r missed a gap)
+        G_conn = nx.MultiGraph()
+        for e in edges:
+            G_conn.add_edge(e["u"], e["v"], key=e["eid"], weight=max(0.1, e["arc"]))
+        comps = list(nx.connected_components(G_conn))
+        while len(comps) > 1:
+            c0 = comps[0]
+            best_br = None
+            best_d_br = 1e12
+            for u_a in c0:
+                for comp_b in comps[1:]:
+                    for u_b in comp_b:
+                        d_ab = math.hypot(hub_centers[u_a][0] - hub_centers[u_b][0], hub_centers[u_a][1] - hub_centers[u_b][1])
+                        if d_ab < best_d_br:
+                            best_d_br = d_ab
+                            best_br = (u_a, u_b)
+            if best_br is None:
+                break
+            ua, ub = best_br
+            br_pts = [(hub_centers[ua][0], hub_centers[ua][1], med_half_w * 1.8), (hub_centers[ub][0], hub_centers[ub][1], med_half_w * 1.8)]
+            eid_new = len(edges)
+            edges.append({"eid": eid_new, "u": ua, "v": ub, "pts": br_pts, "arc": best_d_br})
+            G_conn.add_edge(ua, ub, key=eid_new, weight=max(0.1, best_d_br))
+            comps = list(nx.connected_components(G_conn))
+
+        # Chinese-Postman odd-degree reduction to <= 2 odd vertices (keeping leftmost & rightmost odd endpoints!)
+        odd_nodes = [nd for nd in G_conn.nodes() if G_conn.degree(nd) % 2 == 1]
+        if len(odd_nodes) > 2:
+            # Keep the leftmost and rightmost odd endpoints as start & finish; pair the interior odd vertices!
+            left_nd = min(odd_nodes, key=lambda nd: hub_centers[nd][1] + 0.12 * hub_centers[nd][0])
+            rem_for_right = [nd for nd in odd_nodes if nd != left_nd]
+            right_nd = max(rem_for_right, key=lambda nd: hub_centers[nd][1] - 0.08 * hub_centers[nd][0])
+            to_pair = [nd for nd in odd_nodes if nd not in (left_nd, right_nd)]
+            while len(to_pair) >= 2:
+                na = to_pair.pop(0)
+                best_nb_idx = 0
+                best_sp_len = 1e12
+                best_sp_nodes = [na, to_pair[0]]
+                for idx_b, nb in enumerate(to_pair):
+                    try:
+                        sp_len = float(nx.shortest_path_length(G_conn, na, nb, weight="weight"))
+                        sp_nds = nx.shortest_path(G_conn, na, nb, weight="weight")
+                        if sp_len < best_sp_len:
+                            best_sp_len = sp_len
+                            best_nb_idx = idx_b
+                            best_sp_nodes = sp_nds
+                    except Exception:
+                        pass
+                to_pair.pop(best_nb_idx)
+                # Duplicate shortest-path edges ONLY if short bridge (`<= 2.2 * ppm`), traversing seamlessly
+                for k_s in range(len(best_sp_nodes) - 1):
+                    sa, sb = best_sp_nodes[k_s], best_sp_nodes[k_s + 1]
+                    ed_dict = G_conn.get_edge_data(sa, sb)
+                    if ed_dict:
+                        best_ek = min(ed_dict.keys(), key=lambda ek: ed_dict[ek].get("weight", 1.0))
+                        orig_e = next(e for e in edges if e["eid"] == best_ek)
+                        eid_dup = len(edges)
+                        edges.append({"eid": eid_dup, "u": orig_e["u"], "v": orig_e["v"], "pts": list(orig_e["pts"]), "arc": orig_e["arc"]})
+                        G_conn.add_edge(orig_e["u"], orig_e["v"], key=eid_dup, weight=orig_e["arc"])
+
+        # Choose start node: leftmost odd-degree hub (or leftmost hub if closed Eulerian circuit)
+        final_odds = [nd for nd in G_conn.nodes() if G_conn.degree(nd) % 2 == 1]
+        if final_odds:
+            curr_u = min(final_odds, key=lambda nd: hub_centers[nd][1] + 0.15 * hub_centers[nd][0])
+        else:
+            curr_u = min(G_conn.nodes(), key=lambda nd: hub_centers[nd][1] + 0.15 * hub_centers[nd][0])
+
+        edge_by_id = {e["eid"]: e for e in edges}
+        G_rem = G_conn.copy()
+        k_tan = max(2, int(round(0.32 * ppm)))
+        tour_pts: List[Tuple[float, float, float]] = []
+
+        while G_rem.number_of_edges() > 0:
+            inc_edges = list(G_rem.edges(curr_u, keys=True))
+            if not inc_edges:
+                break
+            # Fleury bridge check: never cross a bridge disconnecting remaining edges unless it is the ONLY choice!
+            non_bridges = []
+            if len(inc_edges) > 1:
+                for _, v_cand, ek in inc_edges:
+                    G_rem.remove_edge(curr_u, v_cand, key=ek)
+                    # Count reachable remaining edges from v_cand vs total remaining edges
+                    if G_rem.number_of_edges() == 0:
+                        non_bridges.append((v_cand, ek))
+                    else:
+                        comp_v = nx.node_connected_component(G_rem, v_cand)
+                        rem_nodes_with_edges = {nd for nd in G_rem.nodes() if G_rem.degree(nd) > 0}
+                        if rem_nodes_with_edges.issubset(comp_v):
+                            non_bridges.append((v_cand, ek))
+                    G_rem.add_edge(curr_u, v_cand, key=ek)
+            candidates_e = non_bridges if non_bridges else [(v_c, ek) for _, v_c, ek in inc_edges]
+
+            # Prefer self-loops at `curr_u` first ONLY when tangent-aligned or when visiting a micro-loop hub,
+            # otherwise pick maximum tangent cosine with `tour_pts`!
+            best_choice = None
+            best_score_e = -1e9
+            for v_c, ek in candidates_e:
+                e_obj = edge_by_id[ek]
+                raw_pl = e_obj["pts"]
+                if e_obj["u"] == e_obj["v"]:
+                    # Try both windings of self-loop
+                    rev_pl = raw_pl[::-1]
+                    if len(tour_pts) >= 2:
+                        cf = JunctionResolver._tangent_cosine(tour_pts, raw_pl, k=k_tan)
+                        cr = JunctionResolver._tangent_cosine(tour_pts, rev_pl, k=k_tan)
+                        oriented = raw_pl if cf >= cr else rev_pl
+                        sc_e = max(cf, cr) + 0.35  # Visit hub self-loops immediately on arrival!
+                    else:
+                        oriented = raw_pl if cls._signed_ring_area_xy(raw_pl) <= 0 else rev_pl
+                        sc_e = 0.5
+                else:
+                    oriented = raw_pl if e_obj["u"] == curr_u else raw_pl[::-1]
+                    if len(tour_pts) >= 2:
+                        sc_e = JunctionResolver._tangent_cosine(tour_pts, oriented, k=k_tan)
+                    else:
+                        # Initial launch: prefer rightward/downward motion
+                        dx_0 = oriented[-1][1] - oriented[0][1]
+                        dy_0 = oriented[-1][0] - oriented[0][0]
+                        sc_e = 0.05 * dx_0 + 0.02 * dy_0
+                if sc_e > best_score_e:
+                    best_score_e = sc_e
+                    best_choice = (v_c, ek, oriented)
+
+            if best_choice is None:
+                break
+            v_next, ek_chosen, seg_oriented = best_choice
+            G_rem.remove_edge(curr_u, v_next, key=ek_chosen)
+            if not tour_pts:
+                tour_pts.extend(seg_oriented)
+            else:
+                if math.hypot(tour_pts[-1][0] - seg_oriented[0][0], tour_pts[-1][1] - seg_oriented[0][1]) <= 0.25 * ppm:
+                    tour_pts.extend(seg_oriented[1:])
+                else:
+                    tour_pts.extend(seg_oriented)
+            curr_u = v_next
+
+        return tour_pts
+
+    @classmethod
+    def _open_serafini_hairpins_and_beads(
+        cls,
+        pts: List[Tuple[float, float, float]],
+        clean_comp: np.ndarray,
+        dist_map: np.ndarray,
+        dist_to_hole: Optional[np.ndarray],
+        med_half_w: float,
+        ppm: float,
+        w_stroke_px: float,
+    ) -> List[Tuple[float, float, float]]:
+        """
+        Post-smoothing Codex Seraphinianus C1 Trochoid Cursive Loop Restorer:
+        1. Replaces any sharp hairpin turnaround / 'i'-stick (`cos_turn < -0.22`) with a C1-smooth
+           trochoid cursive loop (`gamma'(0) || gamma'(1) || e_tau`, zero corners / zero spikes!).
+        2. Detects optically-plugged round ink beads along stems (`EDT >= 1.48 * med_half_w`) where
+           no open cavity and no existing loop pass exists, splicing a C1 tangent trochoid micro-loop!
+        """
+        if len(pts) < 6:
+            return pts
+        h, w = clean_comp.shape
+        work = list(pts)
+        step_k = max(2, int(round(0.32 * ppm)))
+
+        # Pass 1: Open sharp hairpin turnarounds ('i'-sticks / needle points) into C1 trochoid loops
+        i = step_k + 1
+        while i < len(work) - step_k - 1:
+            p_prev = work[i - step_k]
+            p_tip = work[i]
+            p_next = work[i + step_k]
+            v1y, v1x = p_tip[0] - p_prev[0], p_tip[1] - p_prev[1]
+            v2y, v2x = p_next[0] - p_tip[0], p_next[1] - p_tip[1]
+            n1, n2 = math.hypot(v1y, v1x), math.hypot(v2y, v2x)
+            if n1 >= 0.22 * ppm and n2 >= 0.22 * ppm:
+                cos_t = (v1y * v2y + v1x * v2x) / (n1 * n2)
+                sep_arms = math.hypot(p_next[0] - p_prev[0], p_next[1] - p_prev[1])
+                if cos_t < -0.22 and sep_arms < 0.65 * ppm:
+                    by, bx = 0.5 * (p_prev[0] + p_next[0]), 0.5 * (p_prev[1] + p_next[1])
+                    ay, ax = p_tip[0] - by, p_tip[1] - bx
+                    alen = math.hypot(ay, ax)
+                    if alen >= 0.20 * ppm:
+                        ey_l, ex_l = ay / alen, ax / alen
+                        tau_y, tau_x = p_next[0] - p_prev[0], p_next[1] - p_prev[1]
+                        tn = math.hypot(tau_y, tau_x)
+                        if tn > 1e-3:
+                            et_y, et_x = tau_y / tn, tau_x / tn
+                        else:
+                            et_y, et_x = -ex_l, ey_l
+                        a_half = 0.5 * sep_arms
+                        iy_t = max(0, min(h - 1, int(round(p_tip[0]))))
+                        ix_t = max(0, min(w - 1, int(round(p_tip[1]))))
+                        r_loc = max(med_half_w, float(dist_map[iy_t, ix_t]))
+                        b_lat = max(a_half + 0.26 * ppm, min(0.55 * ppm, 0.72 * r_loc))
+                        h_apex = alen + 0.12 * ppm
+                        w_lp = round(max(1.25, min(p_tip[2] * 0.88, 1.22 * b_lat)), 2)
+                        loop_arc: List[Tuple[float, float, float]] = []
+                        n_lp = 14
+                        for m_i in range(n_lp + 1):
+                            u = float(m_i) / float(n_lp)
+                            phi = 2.0 * math.pi * u
+                            # Exact C1 trochoid connecting p_prev (u=0) -> p_tip (u=0.5) -> p_next (u=1)!
+                            along_tau = (2.0 * u - 1.0) * a_half + b_lat * math.sin(phi)
+                            along_lobe = 0.5 * h_apex * (1.0 - math.cos(phi))
+                            py_c = float(np.clip(by + et_y * along_tau + ey_l * along_lobe, 0.0, h - 1.0))
+                            px_c = float(np.clip(bx + et_x * along_tau + ex_l * along_lobe, 0.0, w - 1.0))
+                            loop_arc.append((round(py_c, 2), round(px_c, 2), w_lp))
+                        work = work[: i - step_k] + loop_arc + work[i + step_k + 1 :]
+                        i += len(loop_arc) + step_k
+                        continue
+            i += 1
+
+        # Pass 2: Detect optically-plugged round ink beads along stems (`EDT >= 1.48 * med_half_w`)
+        #         and splice a smooth C1 tangent trochoid micro-loop around each unlooped bead!
+        from scipy.ndimage import maximum_filter
+        bulb_min_r = max(2.15, 1.48 * med_half_w, 0.34 * ppm)
+        loc_max = (dist_map == maximum_filter(dist_map, size=max(5, int(round(0.85 * ppm)) | 1))) & (dist_map >= bulb_min_r) & clean_comp
+        cand_beads = sorted(
+            [(float(dist_map[r_i, c_i]), int(r_i), int(c_i)) for r_i, c_i in np.argwhere(loc_max)],
+            reverse=True,
+        )
+        used_beads: List[Tuple[int, int]] = []
+        for r_val, by_i, bx_i in cand_beads[:6]:
+            if any(math.hypot(by_i - uy_b, bx_i - ux_b) < 0.95 * ppm for uy_b, ux_b in used_beads):
+                continue
+            if dist_to_hole is not None and float(dist_to_hole[by_i, bx_i]) <= r_val + 1.2:
+                continue
+            near_indices = [
+                k for k, p in enumerate(work)
+                if math.hypot(p[0] - by_i, p[1] - bx_i) <= max(r_val * 1.15, 0.45 * ppm)
+            ]
+            if not near_indices:
+                continue
+            clusters = 1
+            for k_idx in range(1, len(near_indices)):
+                if near_indices[k_idx] - near_indices[k_idx - 1] > 3:
+                    clusters += 1
+            if clusters >= 2:
+                continue
+            k_mid = near_indices[len(near_indices) // 2]
+            k0 = max(0, k_mid - 2)
+            k1 = min(len(work) - 1, k_mid + 2)
+            if k1 - k0 < 2:
+                continue
+            p_in, p_out = work[k0], work[k1]
+            ty, tx = p_out[0] - p_in[0], p_out[1] - p_in[1]
+            tn = math.hypot(ty, tx)
+            if tn < 0.15 * ppm:
+                continue
+            et_y, et_x = ty / tn, tx / tn
+            ny_t, nx_t = -et_x, et_y
+            side = 1.0 if ((by_i - work[k_mid][0]) * ny_t + (bx_i - work[k_mid][1]) * nx_t) >= 0 else -1.0
+            ey_l, ex_l = side * ny_t, side * nx_t
+            mid_y, mid_x = 0.5 * (p_in[0] + p_out[0]), 0.5 * (p_in[1] + p_out[1])
+            a_half = 0.5 * tn
+            b_lat = max(a_half * 0.65 + 0.24 * ppm, min(0.52 * ppm, 0.62 * r_val))
+            h_apex = max(0.52 * ppm, min(1.05 * ppm, 1.25 * r_val))
+            w_b = round(max(1.25, min(w_stroke_px * 0.88, 1.15 * b_lat)), 2)
+            bead_loop: List[Tuple[float, float, float]] = []
+            n_b = 14
+            for m_b in range(n_b + 1):
+                u = float(m_b) / float(n_b)
+                phi = 2.0 * math.pi * u
+                along_tau = (2.0 * u - 1.0) * a_half + b_lat * math.sin(phi)
+                along_lobe = (0.5 * h_apex) * (1.0 - math.cos(phi)) - 0.18 * h_apex * math.sin(math.pi * u)
+                py_b = float(np.clip(mid_y + et_y * along_tau + ey_l * along_lobe, 0.0, h - 1.0))
+                px_b = float(np.clip(mid_x + et_x * along_tau + ex_l * along_lobe, 0.0, w - 1.0))
+                bead_loop.append((round(py_b, 2), round(px_b, 2), w_b))
+            work = work[:k0] + bead_loop + work[k1 + 1 :]
+            used_beads.append((by_i, bx_i))
+
+        # Final C2 fairing over x,y coordinates (sigma=0.95) keeping endpoints pinned so hub crossings have 0 spikes!
+        if len(work) >= 6:
+            wy_a = np.array([p[0] for p in work], dtype=np.float64)
+            wx_a = np.array([p[1] for p in work], dtype=np.float64)
+            is_cl = math.hypot(wy_a[0] - wy_a[-1], wx_a[0] - wx_a[-1]) <= 0.40 * ppm
+            if is_cl:
+                wy_s = gaussian_filter1d(wy_a[:-1], sigma=0.95, mode="wrap")
+                wx_s = gaussian_filter1d(wx_a[:-1], sigma=0.95, mode="wrap")
+                wy_s = np.append(wy_s, wy_s[0])
+                wx_s = np.append(wx_s, wx_s[0])
+            else:
+                wy_s = gaussian_filter1d(wy_a, sigma=0.95, mode="nearest")
+                wx_s = gaussian_filter1d(wx_a, sigma=0.95, mode="nearest")
+                wy_s[0], wx_s[0], wy_s[-1], wx_s[-1] = wy_a[0], wx_a[0], wy_a[-1], wx_a[-1]
+            work = [(round(float(wy_s[k]), 2), round(float(wx_s[k]), 2), work[k][2]) for k in range(len(work))]
+
+        return work

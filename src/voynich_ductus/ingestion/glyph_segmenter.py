@@ -354,24 +354,33 @@ class GlyphSegmenter:
                 interior_mask |= (lbl2 == cid)
 
         keep_mask = np.zeros_like(clean)
+        max_interlinear_gap = max(v_gap_thresh * 2.8, (1.25 * scale_calib.px_per_mm) if scale_calib is not None else (1.25 * max(3.5, H_c / 4.8)))
+        max_floating_speck_area = max(min_speck * 3, int(round(scale_calib.area_mm2_to_px2(1.85))) if scale_calib is not None else int(round(1.85 * (max(3.5, H_c / 4.8) ** 2))))
+        is_serafini_w = bool(scale_calib is not None and getattr(scale_calib, "manuscript_type", "") == "seraphinianus")
         for cid, area, r0, r1, c0, c1 in comps:
             touches_tb = (r0 <= 1) or (r1 >= H_c - 1)
             touches_lr = (c0 <= 0) or (c1 >= W_c)
             outside_tb = (r1 < core_y0) or (r0 > core_y1)
-            if touches_tb and outside_tb and area < max_intrusion_area:
-                # Verify there is a true vertical blank parchment gap to nearest body ink
+            if outside_tb and area < max_intrusion_area:
                 c_pad0 = max(0, c0 - 4)
                 c_pad1 = min(W_c, c1 + 4)
                 col_slice = interior_mask[:, c_pad0:c_pad1]
                 body_rows = np.where(np.any(col_slice, axis=1))[0]
                 if len(body_rows) == 0:
-                    continue
-                if r1 < core_y0:
-                    gap = int(body_rows.min()) - r1
+                    body_rows = np.where(np.any(interior_mask, axis=1))[0]
+                if len(body_rows) == 0:
+                    if touches_tb:
+                        continue
                 else:
-                    gap = r0 - int(body_rows.max()) - 1
-                if gap >= v_gap_thresh:
-                    continue
+                    if r1 < core_y0:
+                        gap = int(body_rows.min()) - r1
+                    else:
+                        gap = r0 - int(body_rows.max()) - 1
+                    if touches_tb and gap >= v_gap_thresh:
+                        continue
+                    # Drop stray interlinear marks floating > 1.25 mm away from the word line core on Voynich
+                    if (not is_serafini_w) and gap >= max_interlinear_gap and area <= max_floating_speck_area:
+                        continue
             if touches_lr and (c1 - c0) < thin_lr_w and area < thin_lr_area:
                 continue
             keep_mask |= (lbl2 == cid)
@@ -438,57 +447,64 @@ class GlyphSegmenter:
             w_eff = min(win_s, (min(gpad.shape) - 1) | 1)
             w_eff = max(3, w_eff)
             try:
-                ts_pad = threshold_sauvola(gpad, window_size=w_eff, k=0.16, r=128.0)
+                ts_pad = threshold_sauvola(gpad, window_size=w_eff, k=0.14 if (scale_calib is not None and getattr(scale_calib, "manuscript_type", "") == "seraphinianus") else 0.11, r=128.0)
                 t_sauv = ts_pad[(y0 - py0):(y1 - py0), (x0 - px0):(x1 - px0)]
             except Exception:
-                t_sauv = np.full_like(gray, float(np.percentile(gpad, 76)) - 14.0)
+                t_sauv = np.full_like(gray, float(np.percentile(gpad, 76)) - 11.5)
             bg = float(np.percentile(gpad, 76))
         else:
             gpad = np.pad(gray, pad_width=pad_px, mode="reflect")
             w_eff = min(win_s, (min(gpad.shape) - 1) | 1)
             w_eff = max(3, w_eff)
             try:
-                ts_pad = threshold_sauvola(gpad, window_size=w_eff, k=0.16, r=128.0)
+                ts_pad = threshold_sauvola(gpad, window_size=w_eff, k=0.14 if (scale_calib is not None and getattr(scale_calib, "manuscript_type", "") == "seraphinianus") else 0.11, r=128.0)
                 t_sauv = ts_pad[pad_px:pad_px + H_c, pad_px:pad_px + W_c]
             except Exception:
-                t_sauv = np.full_like(gray, float(np.percentile(gray, 78)) - 14.0)
+                t_sauv = np.full_like(gray, float(np.percentile(gray, 78)) - 11.5)
             bg = float(np.percentile(gray, 78))
 
+        from scipy.ndimage import binary_dilation, binary_fill_holes, distance_transform_edt
+        import cv2 as _cv2
+
+        is_serafini_cal = bool(scale_calib is not None and getattr(scale_calib, "manuscript_type", "") == "seraphinianus")
+        local_bg = np.full_like(gray, bg)
         darkness = np.maximum(0.0, bg - gray)
         p95_d = float(np.percentile(darkness, 95)) if darkness.size > 0 else 0.0
         p98_d = float(np.percentile(darkness, 98)) if darkness.size > 0 else 0.0
         max_d = float(np.max(darkness)) if darkness.size > 0 else 0.0
 
-        # Physical darkness contrast floor so parchment texture does not salt-and-pepper
-        if max_d < 35.0:
-            dark_floor = max(4.5, p95_d * 0.42)
-            h_th = max(9.0, p98_d * 0.55)
+        if max_d < 32.0:
+            dark_floor = max(4.5, p95_d * 0.38)
+            h_th = max(8.5, p98_d * 0.52)
+        elif is_serafini_cal:
+            dark_floor = max(10.5, min(18.0, p95_d * 0.20))
+            h_th = max(20.0, p98_d * 0.48)
         else:
-            dark_floor = max(11.0, min(19.0, p95_d * 0.23))
-            h_th = max(23.0, p98_d * 0.56)
+            # Voynich Sauvola k=0.11 + global parchment contrast floor (11.5):
+            # Recovers faded brown strokes on f1r without eroding stroke walls or picking up vellum stains!
+            dark_floor = max(11.0, min(16.0, p95_d * 0.21))
+            h_th = max(22.0, p98_d * 0.52)
 
-        from scipy.ndimage import binary_dilation, binary_fill_holes
-        import cv2 as _cv2
         core_ink = ((gray < t_sauv) & (darkness > dark_floor)) | (darkness > h_th)
 
-        # Recover tight inner loop bowls (e.g. upper/lower eyes of EVA 'd'/'8', tight 'o'/'a'/'e', and narrow Seraphinianus cursive loops)
-        # where optical ink bleed raises local darkness slightly above h_th despite a clear bright center vs the surrounding ink ring.
-        is_serafini_cal = bool(scale_calib is not None and getattr(scale_calib, "manuscript_type", "") == "seraphinianus")
-        ring_k = max(3, (int(round((0.52 if is_serafini_cal else 0.60) * px_per_mm)) | 1))
+        # Recover tight inner loop bowls:
+        # - Seraphinianus: use ~0.85 mm ring kernel (5x5 on p030) to reach surrounding dark ink rim around 2-4 px eyes!
+        # - Voynich: require genuine character loop area (>= 0.055 mm^2) so dry-ink vellum pores inside strokes are NEVER opened!
+        ring_k = max(5 if is_serafini_cal else 3, (int(round((0.85 if is_serafini_cal else 0.62) * px_per_mm)) | 1))
         ring_kernel = np.ones((ring_k, ring_k), dtype=np.uint8)
         local_ink_min = _cv2.erode(gray, ring_kernel)
-        min_ring_contrast = max(14.0, 0.20 * p98_d) if is_serafini_cal else max(22.0, 0.30 * p98_d)
-        bg_allowance = 0.66 if is_serafini_cal else 0.52
+        min_ring_contrast = max(7.5, 0.10 * p98_d) if is_serafini_cal else max(18.0, 0.28 * p98_d)
+        bg_allowance = 0.74 if is_serafini_cal else 0.52
         cand_bowl = (
             core_ink
             & ((gray - local_ink_min) >= min_ring_contrast)
-            & (gray >= (bg - bg_allowance * max(25.0, p98_d)))
+            & (gray >= (local_bg - bg_allowance * max(25.0, p98_d)))
         )
         if np.any(cand_bowl):
             test_core = core_ink & (~cand_bowl)
             pad_test = np.pad(test_core, 1, mode="constant", constant_values=False)
             enclosed_bowls = (binary_fill_holes(pad_test) & (~pad_test))[1:-1, 1:-1] & cand_bowl
-            min_bowl_px = max(2 if is_serafini_cal else 3, int(round(0.022 * (px_per_mm ** 2))))
+            min_bowl_px = 1 if is_serafini_cal else max(4, int(round(0.055 * (px_per_mm ** 2))))
             if np.any(enclosed_bowls):
                 lbl_b, num_b = label(enclosed_bowls)
                 for bid in range(1, num_b + 1):
@@ -496,14 +512,29 @@ class GlyphSegmenter:
                     if int(np.sum(bm)) >= min_bowl_px:
                         core_ink[bm] = False
 
-        # Protect interior closed loop holes in core_ink so hysteresis halo never plugs 'o'/'a'/'d' bowls
+        # Protect genuine interior closed loop holes in core_ink so hysteresis halo never plugs 'o'/'a'/'d' bowls
         padded_core = np.pad(core_ink, 1, mode="constant", constant_values=False)
-        core_holes = (binary_fill_holes(padded_core) & (~padded_core))[1:-1, 1:-1]
-        # Bounded faint hairline / loop-tail continuation (~0.45 mm halo 8-connected to strong ink, strictly outside core holes)
-        tail_floor = max(5.5, dark_floor * 0.48)
-        halo_r = max(2, int(round(0.45 * px_per_mm)))
+        raw_core_holes = (binary_fill_holes(padded_core) & (~padded_core))[1:-1, 1:-1]
+        if is_serafini_cal:
+            core_holes = raw_core_holes
+        else:
+            # On Voynich, protect ONLY genuine loop eyes (>= 0.050 mm^2), allowing hysteresis to seal 1-2 px dry-ink pores!
+            min_prot_px = max(3, int(round(0.050 * (px_per_mm ** 2))))
+            lbl_ch, num_ch = label(raw_core_holes)
+            core_holes = np.zeros_like(core_ink, dtype=bool)
+            for ch_id in range(1, num_ch + 1):
+                ch_m = (lbl_ch == ch_id)
+                if int(np.sum(ch_m)) >= min_prot_px and float(np.max(distance_transform_edt(ch_m))) >= max(1.1, 0.125 * px_per_mm):
+                    core_holes |= ch_m
+                else:
+                    core_ink |= ch_m
+
+        # Tight hairline continuation (~0.20 mm on Voynich with 1.015 Sauvola margin; ~0.40 mm on Seraphinianus)
+        tail_floor = max(8.5, dark_floor * 0.76) if (not is_serafini_cal) else max(5.5, dark_floor * 0.52)
+        halo_r = max(2, int(round((0.40 if is_serafini_cal else 0.18) * px_per_mm)))
         halo = binary_dilation(core_ink, structure=np.ones((3, 3), dtype=bool), iterations=halo_r)
-        relaxed_ink = core_ink | (halo & (~core_holes) & (darkness > tail_floor) & (gray < t_sauv * 1.045))
+        sauv_relax = 1.035 if is_serafini_cal else 1.015
+        relaxed_ink = core_ink | (halo & (~core_holes) & (darkness > tail_floor) & (gray < t_sauv * sauv_relax))
 
         lbl, num = label(relaxed_ink, structure=np.ones((3, 3), dtype=bool))
         if num == 0:
@@ -512,6 +543,18 @@ class GlyphSegmenter:
             valid_ids = np.unique(lbl[core_ink])
             valid_ids = valid_ids[valid_ids > 0]
             reconstructed = np.isin(lbl, valid_ids)
+
+        # Seal residual dry-ink vellum pinholes (< 0.062 mm^2 or EDT < 0.14 mm) on Voynich after hysteresis
+        if not is_serafini_cal and np.any(reconstructed):
+            pad_rec = np.pad(reconstructed, 1, mode="constant", constant_values=False)
+            rec_holes = (binary_fill_holes(pad_rec) & (~pad_rec))[1:-1, 1:-1]
+            if np.any(rec_holes):
+                max_pore_px = max(3, int(round(0.062 * (px_per_mm ** 2))))
+                lbl_rh, num_rh = label(rec_holes)
+                for rh_id in range(1, num_rh + 1):
+                    rhm = (lbl_rh == rh_id)
+                    if int(np.sum(rhm)) <= max_pore_px or float(np.max(distance_transform_edt(rhm))) < max(1.15, 0.140 * px_per_mm):
+                        reconstructed |= rhm
 
         return GlyphSegmenter._clean_word_mask_border_bleed(reconstructed, scale_calib=scale_calib)
 

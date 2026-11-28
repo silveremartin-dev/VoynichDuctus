@@ -379,10 +379,35 @@ class GenerativeTypewriterDecomposer:
                         forbidden.add(fc)
         loop_spans.sort()
 
+        # Protect intact characters from over-segmentation:
+        # 1. On Voynich: two-legged tall gallows ('k', 't', 'cth', 'ckh', h >= 2.55 mm, w <= 4.15 mm) bridged at the top.
+        # 2. On Codex Seraphinianus: single connected cursive characters (350 mm folio, letters 3.5-7.2 mm wide)
+        #    whose width <= 7.2 mm (or <= 1.25 * height) must NEVER be sliced internally through continuous ink!
+        lbl_cc, num_cc = label(work, structure=np.ones((3, 3), dtype=bool))
+        for cc_id in range(1, num_cc + 1):
+            ccm = (lbl_cc == cc_id)
+            ys_c, xs_c = np.where(ccm)
+            ch_mm = (ys_c.max() - ys_c.min() + 1) / ppm
+            cw_mm = (xs_c.max() - xs_c.min() + 1) / ppm
+            if self.is_serafini:
+                if cw_mm <= 7.20 or cw_mm <= 1.22 * ch_mm:
+                    for fc in range(max(0, int(xs_c.min())), min(W, int(xs_c.max()) + 1)):
+                        forbidden.add(fc)
+            else:
+                if ch_mm >= 2.55 and 1.35 <= cw_mm <= 4.15:
+                    y_top_end = int(ys_c.min()) + max(2, int(round(0.42 * (ys_c.max() - ys_c.min() + 1))))
+                    top_cols = np.any(ccm[int(ys_c.min()):y_top_end, :], axis=0)
+                    tx_idx = np.where(top_cols)[0]
+                    if len(tx_idx) >= 3 and (tx_idx.max() - tx_idx.min() + 1) / ppm <= 3.85:
+                        if float(np.mean(top_cols[tx_idx.min():tx_idx.max() + 1])) >= 0.78:
+                            pad_g = max(1, int(round(0.22 * ppm)))
+                            for fc in range(max(0, int(tx_idx.min()) + pad_g), min(W, int(tx_idx.max()) - pad_g + 1)):
+                                forbidden.add(fc)
+
         seg = GlyphSegmenter(scale_calib=scale_calib)
         a_comps = seg.assemble_word_into_glyphs(work, scale_calib=scale_calib)
         b_cuts = self._latent_proposer.propose_cuts(work, ppm=ppm, forbidden_cols=forbidden)
-        raw_cuts = [int(g["bbox_local"][3]) for g in a_comps[:-1]] + b_cuts
+        raw_cuts = [int(g["bbox_local"][3]) for g in a_comps[:-1] if int(g["bbox_local"][3]) not in forbidden] + b_cuts
 
         col_proj = np.sum(work, axis=0).astype(float)
         for li in range(len(loop_spans) - 1):
@@ -637,6 +662,81 @@ class GenerativeTypewriterDecomposer:
             out_glyphs.append(g_obj)
             cur = prev_i
         out_glyphs.reverse()
+
+        # Post-Viterbi Structural Integrity Coalescence:
+        # 1. On Seraphinianus: never chop a connected rising cursive tail (0 loops, narrow width <= 1.75 mm)
+        #    away from its parent looped character when ink is continuous across the cut (`gap <= 0.15 mm`).
+        # 2. On Voynich: coalesce sub-glyph orphan stroke fragments (`w_mm < 0.72` or `area_mm2 < 0.25`)
+        #    onto their touching/adjacent parent glyph (`gap <= 0.40 mm`, combined width `<= 3.8 mm`).
+        if len(out_glyphs) >= 2:
+            merged_out: List[Dict[str, Any]] = []
+            i_g = 0
+            while i_g < len(out_glyphs):
+                curr_g = out_glyphs[i_g]
+                cy0, cx0, cy1, cx1 = curr_g["bbox_local"]
+                cw_mm = (cx1 - cx0) / ppm
+                ch_mm = (cy1 - cy0) / ppm
+                ca_mm2 = curr_g["area"] / (ppm ** 2)
+                c_loops, _ = self._count_mask_holes_and_spans(curr_g["mask"], ppm)
+
+                should_merge_prev = False
+                should_merge_next = False
+
+                if self.is_serafini:
+                    if c_loops == 0 and (cw_mm <= 1.75 or ca_mm2 <= 0.65):
+                        if merged_out:
+                            py0, px0, py1, px1 = merged_out[-1]["bbox_local"]
+                            gap_prev_mm = (cx0 - px1) / ppm
+                            if gap_prev_mm <= 0.16 and ((max(cx1, px1) - min(cx0, px0)) / ppm) <= 6.2:
+                                should_merge_prev = True
+                        if (not should_merge_prev) and (i_g + 1 < len(out_glyphs)):
+                            ny0, nx0, ny1, nx1 = out_glyphs[i_g + 1]["bbox_local"]
+                            gap_next_mm = (nx0 - cx1) / ppm
+                            if gap_next_mm <= 0.16 and ((max(cx1, nx1) - min(cx0, nx0)) / ppm) <= 6.2:
+                                should_merge_next = True
+                else:
+                    is_sub_fragment = (not curr_g.get("is_dot", False)) and (
+                        (cw_mm < 0.72 and ch_mm < 1.85) or ca_mm2 < 0.24
+                    )
+                    if is_sub_fragment:
+                        d_prev = ((cx0 - merged_out[-1]["bbox_local"][3]) / ppm) if merged_out else 99.0
+                        d_next = ((out_glyphs[i_g + 1]["bbox_local"][1] - cx1) / ppm) if (i_g + 1 < len(out_glyphs)) else 99.0
+                        if d_prev <= d_next and d_prev <= 0.42 and ((cx1 - merged_out[-1]["bbox_local"][1]) / ppm) <= 3.85:
+                            should_merge_prev = True
+                        elif d_next < d_prev and d_next <= 0.42 and ((out_glyphs[i_g + 1]["bbox_local"][3] - cx0) / ppm) <= 3.85:
+                            should_merge_next = True
+
+                def _fuse_pair(ga: Dict[str, Any], gb: Dict[str, Any]) -> Dict[str, Any]:
+                    ay0, ax0, ay1, ax1 = ga["bbox_local"]
+                    by0, bx0, by1, bx1 = gb["bbox_local"]
+                    uy0, ux0 = min(ay0, by0), min(ax0, bx0)
+                    uy1, ux1 = max(ay1, by1), max(ax1, bx1)
+                    u_mask = np.zeros((uy1 - uy0, ux1 - ux0), dtype=bool)
+                    u_mask[ay0 - uy0 : ay1 - uy0, ax0 - ux0 : ax1 - ux0] |= ga["mask"]
+                    u_mask[by0 - uy0 : by1 - uy0, bx0 - ux0 : bx1 - ux0] |= gb["mask"]
+                    u_area = int(np.sum(u_mask))
+                    return {
+                        "mask": u_mask,
+                        "bbox_local": (uy0, ux0, uy1, ux1),
+                        "area": u_area,
+                        "diacritics": ga.get("diacritics", []) + gb.get("diacritics", []),
+                        "is_dot": False,
+                        "typewriter_proto_id": ga.get("typewriter_proto_id", "TW_00"),
+                        "segmentation_type": "GENERATIVE_TYPEWRITER",
+                        "word_decomposition": "generative_typewriter",
+                    }
+
+                if should_merge_prev and merged_out:
+                    merged_out[-1] = _fuse_pair(merged_out[-1], curr_g)
+                    i_g += 1
+                elif should_merge_next and (i_g + 1 < len(out_glyphs)):
+                    out_glyphs[i_g + 1] = _fuse_pair(curr_g, out_glyphs[i_g + 1])
+                    i_g += 1
+                else:
+                    merged_out.append(curr_g)
+                    i_g += 1
+            out_glyphs = merged_out
+
         return out_glyphs
 
     def refine_glyph_slices_with_ductus(
@@ -662,8 +762,8 @@ class GenerativeTypewriterDecomposer:
         calib = scale_calib or MetricScaleCalibration(manuscript_type="voynich")
         ppm = float(calib.px_per_mm)
         mm_per_px = 1.0 / max(1e-3, ppm)
-        min_split_w_px = max(10, int(round(3.10 * ppm)))
-        min_child_w_px = max(4, int(round(0.95 * ppm)))
+        min_split_w_px = max(14, int(round(3.85 * ppm)))
+        min_child_w_px = max(5, int(round(1.10 * ppm)))
         min_child_area = max(3, int(round(calib.min_glyph_area_px)))
 
         refined: List[Dict[str, Any]] = []
@@ -676,18 +776,17 @@ class GenerativeTypewriterDecomposer:
             strokes = vectorizer.extract_calligraphic_ductus(
                 cm, single_stroke_mode=False, max_strokes=4, scale_calib=calib
             )
-            if len(strokes) < 4:
-                refined.append(g_obj)
-                continue
-
             pts_list = [s.get("points", []) for s in strokes if s.get("points")]
-            pred_m = vectorizer._rasterize_strokes_mask(pts_list, cm.shape, scale_w=1.10)
+            pred_m = vectorizer._rasterize_strokes_mask(pts_list, cm.shape, scale_w=1.0)
             tot_ink = max(1, int(np.sum(cm)))
             uncov_px = int(np.sum(cm & (~pred_m)))
             uncov_ratio = float(uncov_px) / float(tot_ink)
             uncov_mm2 = float(uncov_px) * (mm_per_px ** 2)
 
-            if uncov_ratio < 0.14 or uncov_mm2 < 0.35:
+            if len(strokes) < 4 and (uncov_ratio < 0.24 or uncov_mm2 < 0.45):
+                refined.append(g_obj)
+                continue
+            if uncov_ratio < 0.095 or uncov_mm2 < 0.26:
                 refined.append(g_obj)
                 continue
 

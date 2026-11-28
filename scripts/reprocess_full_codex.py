@@ -21,7 +21,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR / "src"))
 sys.path.insert(0, str(ROOT_DIR / "scripts"))
 
-CURRENT_ENGINE_STAMP = "humanist_quill_mm_v4"
+CURRENT_ENGINE_STAMP = "humanist_quill_mm_v5"
 
 
 def _process_single_page(args: Tuple[str, str, bool]) -> Tuple[str, str, float, int, int, str]:

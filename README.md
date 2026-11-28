@@ -303,13 +303,13 @@ In Panel 4 of the Explorer, the number of physical components $N$ extracted insi
 Every execution of `scripts/build_dynamic_grand_explorer.py` dynamically recomputes and injects the exact corpus counts and `BenchmarkSuite` diagnostics from `data/processed/atlas_dataset/` into both `grand_glyph_explorer.html` and the block below (zero hardcoded statistics):
 
 <!-- LIVE_CORPUS_STATS_START -->
-*Auto-synchronized from `data/processed/atlas_dataset/` on `2026-11-28 20:31:14` via `scripts/build_dynamic_grand_explorer.py`:*
+*Auto-synchronized from `data/processed/atlas_dataset/` on `2026-11-28 21:48:23` via `scripts/build_dynamic_grand_explorer.py`:*
 
 | Metric / Database Scope | Voynich Manuscript (Beinecke MS 408 · 225 mm) | Codex Seraphinianus (1981 · 350 mm) |
 | :--- | :--- | :--- |
-| **Indexed Dataset Pages (Canvas Stubs)** | **225** folios (37,601 words, 157,396 glyphs) | **371** pages (63,999 words, 379,736 glyphs) |
+| **Indexed Dataset Pages (Canvas Stubs)** | **225** folios (37,601 words, 157,196 glyphs) | **371** pages (63,999 words, 379,483 glyphs) |
 | **Active HD Reprocessed Set** | **225** HD folios (`f100r, f100v, f101r1, f101v2, f102r1, f102r2, f102v1, f102v2`) | **352** HD plates (`serafini_p002, serafini_p004, serafini_p006, serafini_p008, serafini_p010, serafini_p011, serafini_p012, serafini_p013`) |
-| **Processed Words & Glyphs (`GenerativeTypewriterDecomposer`)** | **37,601** words · **157,396** isolated glyphs | **63,999** words · **379,736** isolated glyphs |
+| **Processed Words & Glyphs (`GenerativeTypewriterDecomposer`)** | **37,601** words · **157,196** isolated glyphs | **63,999** words · **379,483** isolated glyphs |
 | **Live Canonical Alphabet Size (100% Coverage)** | **41** emergent archetypes | **56** emergent archetypes |
 
 | Corpus / Seeded Control (`BenchmarkSuite`) | Evaluated Scope | $H_1$ (bits) | $H_2$ Cond. (bits) | Hurst $H$ (DFA) | LZMA Ratio | Markov Top-1 |
