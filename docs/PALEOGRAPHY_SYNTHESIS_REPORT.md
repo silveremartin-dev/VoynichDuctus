@@ -1,152 +1,54 @@
-# Scientific Synthesis Report: Objective Digital Paleography, Ductus Kinematics, and Information-Theoretic Diagnostics
+# Scientific Synthesis Report: Objective Digital Paleography, Humanist Ductus Kinematics & Information-Theoretic Diagnostics
+*Comparative Study of the Voynich Manuscript (Beinecke MS 408), BnF Medieval Herbals, and Codex Seraphinianus (1981)*
 
-**A Comparative Study of the Voynich Manuscript (Beinecke MS 408) and Codex Seraphinianus (Luigi Serafini, 1981)**
-
-*Project: VoynichDuctus — Autonomous Computational Paleography & Decoupled Script Induction*  
-*Repository:* [https://github.com/silveremartin-dev/VoynichDuctus](https://github.com/silveremartin-dev/VoynichDuctus)  
-*Date: October 2026*
-
----
-
-## Executive Summary / Résumé Exécutif
-
-For over a century, attempts to decipher the Voynich Manuscript (Beinecke MS 408) have remained trapped in a fundamental methodological bottleneck: the reliance on **subjective human transliteration schemes** (such as Currier, First Study Group, and especially the European Voynich Alphabet, **EVA**). By mapping ambiguous, continuous ink strokes onto arbitrary Latin characters (`o`, `k`, `t`, `ch`, `sh`, `daiin`), these schemes enforce phonetic and segmentational biases that obscure the underlying physical reality of the script.
-
-The **`VoynichDuctus`** framework resolves this bottleneck by implementing an **unsupervised offline-to-online handwriting derendering pipeline**. By combining:
-1. **Flat-field illumination correction & chromatic pigment filtration** (separating dark iron-gall text ink from colored plant pigments and baths),
-2. **Medial axis skeletonization and Euler-Bernoulli minimum bending energy stroke resolution** (inferring the dynamic pen trajectory $(x, y, t, \text{width})$),
-3. **16-dimensional invariant geometric feature extraction and unsupervised topological clustering**, and
-4. **Information-theoretic benchmark diagnostics** (Shannon entropy $H_1/H_2$, Hurst exponent via DFA, Kolmogorov/LZMA compressibility, Markov transition determinism),
-
-we present the first objective, mathematically verifiable comparison between the **Voynich Manuscript**, the modern asemic cursive of the **Codex Seraphinianus**, natural 15th-century Latin herbal texts, and synthetic generative ciphers (Timm's self-citation and Rugg's Cardan grille).
+> **Role of this document (`docs/PALEOGRAPHY_SYNTHESIS_REPORT.md`)**:  
+> This document synthesizes the **scientific rationale, paleographic literature grounding, and information-theoretic findings** of `VoynichDuctus`—explaining *why* human transliterations (EVA) introduce circularity biases, how 15th-century Italian Humanist Cursive mechanics differ from modern asemic cursive (*Codex Seraphinianus*), and how the induced emergent token streams behave under formal mathematical diagnostics.  
+> *(For exact mathematical equations & thresholds of the `v4` model, see [`PALEOGRAPHIC_CLUES_AND_DUCTUS_GUIDE.md`](PALEOGRAPHIC_CLUES_AND_DUCTUS_GUIDE.md); for live auto-synced corpus counts & `BenchmarkSuite` tables, see Section 9 of [`../README.md`](../README.md).)*
 
 ---
 
-## 1. System Architecture & Methodology
+## 1. Breaking the EVA Circularity Trap
 
-```
-┌────────────────────────────────────────────────────────────────────────┐
-│                      voynich_ductus Pipeline Flow                      │
-└────────────────────────────────────────────────────────────────────────┘
-                                    │
-                                    ▼
-┌──────────────────┐    ┌────────────────────┐    ┌─────────────────────┐
-│ 1. Ingestion     │ ──▶│ 2. Vectorization   │ ──▶│ 3. Embeddings       │
-│ - IIIF 600 DPI   │    │ - Medial Axis Skel │    │ - 16-D Descriptors  │
-│ - Chromatic Sep  │    │ - Stroke Graph (NX)│    │ - PCA / Latent      │
-│ - Peak-Valley CC │    │ - Tangent Resolver │    │   Projection        │
-└──────────────────┘    └────────────────────┘    └─────────────────────┘
-                                                             │
-                                                             ▼
-┌──────────────────┐    ┌────────────────────┐    ┌─────────────────────┐
-│ 6. Ground-Truth  │ ◀──│ 5. Diagnostics     │ ◀──│ 4. Clustering       │
-│ - Takahashi EVA  │    │ - Shannon H1 / H2  │    │ - Agglomerative /   │
-│ - Currier Hands  │    │ - Hurst / DFA      │    │   HDBSCAN           │
-│ - Yield Validator│    │ - LZMA Compression │    │ - Tokenizer         │
-│   (Recall %)     │    │ - Markov Automata  │    │   (G01 - G25)       │
-└──────────────────┘    └────────────────────┘    └─────────────────────┘
-```
+For over a century, quantitative Voynich studies have relied on **manual ASCII transliteration alphabets**—most notably the European Voynich Alphabet (**EVA**, Landini & Zandbergen 1998), Currier, and `v101`. While invaluable for indexing, human transliteration schemes bake subjective segmentational assumptions directly into the character stream:
 
-### 1.1 Ingestion & Chromatic Pigment Discrimination
-Historical manuscripts suffer from parchment degradation, non-uniform lighting, and overlapping colored illustrations. The `ColorIlluminationNormalizer` employs:
-- **Pyramid flat-field normalization**: Background illumination field $B(x, y)$ is estimated via multi-scale Gaussian smoothing ($\sigma=20.0$) and divided out: $I_{\text{flat}}(x, y) = \text{clip}(I(x, y) / B(x, y), 0, 1)$.
-- **Achromatic Ink Isolation**: Text ink (carbon black, iron-gall, sepia) is characterized by low chroma:
-  $$\text{Chroma}(x, y) = \max(R, G, B) - \min(R, G, B) < 0.15$$
-  Illustrative paints (chlorophyll green $\text{Hue} \in [55^\circ, 170^\circ]$, azurite blue $\text{Hue} \in [180^\circ, 270^\circ]$, ochre/red dyes) exhibit high chroma ($\text{Chroma} > 0.20$) and are rejected before binarization.
+- **Compound vs. Digraph Ambiguity**: EVA splits benched characters (`ch`, `sh`) and pedestalled gallows (`cth`, `ckh`, `cph`, `cfh`) into 2–3 Latin characters, and decomposes connected word-final waves (`aiin`, `oiin`) into 4–5 separate letters, inflating apparent word length and transition predictability (`H₂`).
+- **Loss of Scribal Kinematics**: ASCII symbols erase physical stroke count, pen-lift locations, *plein/délié* pressure modulation, loop closure angles, and scribal hand tells.
 
-### 1.2 Medial Axis Skeletonization & Kinematic Ductus Inference
-The binarized ink mask is transformed into a continuous topological centerline via the Medial Axis Transform (MAT), paired with Euclidean Distance Transform (EDT) for stroke thickness profiling (*plein/délié*).
-At complex junctions (nodes of degree $> 2$), the `JunctionResolver` applies:
-1. **Euler-Bernoulli Tangent Continuity**: Stroke continuity minimizes directional bending energy:
-   $$E_{\text{bend}} = \int \kappa(s)^2 \, ds \approx \sum (1 - \cos \Delta \theta)$$
-2. **15th-Century Right-Handed Scribal Prior**: Top-to-bottom, left-to-right progression preferences solve crossing ambivalences deterministically.
+`VoynichDuctus` enforces a strict **Anti-Circularity Firewall**: Stages 1–4 (`ingestion` $\to$ `vectorizer` $\to$ `embeddings` $\to$ `clustering`) operate 100% blind to EVA/Currier/`v101` labels, discovering canonical archetypes (`G01..G_K`) purely from physical millimeter geometry, 40° quill kinematics, and self-supervised Meta DINOv2 visual representations. Human schemes enter **only in downstream cross-referencing** to measure concordance and falsify segmentation assumptions.
 
 ---
 
-## 2. Critical Evaluation: EVA Transliteration vs. Emergent Ductus Topology
+## 2. Paleographic Grounding: 15th-Century Italian Humanist Cursive & Five Scribes
 
-### 2.1 The Fundamental Flaws of the EVA Scheme
+Recent paleographic scholarship—most notably **Lisa Fagin Davis** (*Voynich Paleography*, VOY2022, CEUR Vol. 3313) and **Colin Layfield & Lisa Fagin Davis** (*Singulion Structure and the Voynich Manuscript*, *Digital Medievalist*, 2026), alongside syntheses on **Voynich.nu**—establishes four foundational physical facts integrated into our `humanist_quill_mm_v4` engine:
 
-The European Voynich Alphabet (EVA), created by René Zandbergen and Gabriel Landini in 1998, was designed as a human-readable transcription tool, but introduces critical biases:
+1. **Fluent 15th-Century Humanist Cursive Execution**: Rather than stiff, broken Northern Gothic *Textualis*, MS 408 exhibits a rapid, unhesitating early-15th-century humanist-influenced cursive written from left to right with near-zero erasures.
+2. **Single-Gesture Counter-Clockwise Loops & `[n]` Finials**:
+   - Core signs (`c`, `e`, `o`, `9`/`y`, `8`/`d`, `2`/`s`) execute in 1–2 fluid gestures with **counter-clockwise (`CCW`) loops**: heavy downward-left *plein* followed by an unloaded upward closure gliding along the thin $40^\circ$ chisel edge (*délié*).
+   - Word-final **EVA `[n]`** (`in`, `iin`) is written as a single continuous stroke: descending from top-left to bottom-right like `[i]`, turning right at the baseline, and sweeping **upward and back to the left** in a scribe-specific finial flourish.
+3. **Two-Phase Tall Gallows (`k`, `t`, `p`, `f`)**: To prevent a split goose quill from catching calfskin fibers and splattering ink on long upward pushes, scribes pulled the **tall vertical hampes top-to-bottom first**, then lifted or pivoted at the apex to form the **upper crossbar and loop(s)**.
+4. **Five Distinct Scribal Hands & Singulion Booklets**:
+   - Davis identifies **five collaborating hands (Scribes 1–5)** distributed along individual bifolia ("singulions"), distinguishable via `[n]` finial geometry, `[k]`/`[f]` crossbar lifting (straight lifted bar in Scribes 2 & 4 vs bowed bar in Scribes 1, 3, 5), and rare multi-gallows **bridge ligatures** (`f8r`, `f68r2`, `f86r`).
+   - `VoynichDuctus` embeds both the **Singulion booklet ordering** and **automated forensic measurement** (`extract_davis_scribal_forensics`) of these exact scribal features.
 
-| Feature | EVA Transliteration Scheme | `VoynichDuctus` Emergent Vector Model |
+---
+
+## 3. Comparative Paleography: Voynich MS vs. *Codex Seraphinianus*
+
+Luigi Serafini's *Codex Seraphinianus* (1981) provides the ideal blind control: a modern, human-written **asemic encyclopedia** with zero underlying linguistic encoding and no pre-existing transcription alphabet.
+
+| Analytical Axis | Voynich Manuscript (*Beinecke MS 408*) | *Codex Seraphinianus* (1981) |
 | :--- | :--- | :--- |
-| **Gallows & Benches** | Transcribes `ch` (`c`+`h`) and `sh` (`c`+`ee`+`h`) as multi-character digraphs/trigraphs. | **Single Kinematic Composite**: Identified as a continuous horizontal bridge (*bench*) with variable ascending loops, executed in a single pen stroke gesture. |
-| **Gallows Variations** | Treats `k`, `t`, `p`, `f` as 4 completely distinct phonetic letters. | **Parameterized Base Gallows**: Demonstrates identical root ductus (vertical descender + top loop), differing only by cross-bar bivector ligatures (*knots*). |
-| **Minim Ambiguity** | Arbitrarily segments `iin`, `iir`, `iiin` into sequences of isolated `i` letters. | **Connected Minim Waves**: Quantifies the continuous oscillating stroke wave topology, eliminating artificial token inflation. |
-| **Pen Lift & Thickness** | Ignores *plein/délié* (stroke width variation from quill pressure) and speed tangents. | **Continuous Dynamic Profiling**: Captures velocity vectors, entry/exit tangents, and width gradients as first-class geometric invariants. |
-| **Alphabet Size** | 20 to 30+ arbitrary Latin mappings. | **25 Discovered Canonical Glyphs**: Unsupervised clustering groups strokes by topological and geometric invariance without phonetic assumption. |
+| **Writing Instrument & Kinematics** | $40^\circ$ split goose quill (`0.45 mm`); 1–4 strokes/glyph with marked *plein/délié* contrast and two-phase gallows. | Continuous cursive nib (`0.42 mm`); strictly 1 uninterrupted curvilinear ribbon per glyph body + optional detached diacritics. |
+| **Horizontal Trajectory Law** | Local leftward closures (`CCW` bowls and leftward `[n]` finials) within left-to-right words. | **Universal Left-to-Right Ribbon Progression (`x_start <= x_end`)** from leftmost entry tip to rightmost exit. |
+| **Emergent Alphabet Size ($K^*$)** | Compact inventory (~40 emergent archetypes via Kneedle-Fisher elbow across `0L/1L/2+L` & `TINY/CORE/TALL/WIDE`). | Larger graphical symbol inventory (~55 emergent cursive archetypes) reflecting freer artistic allography. |
+| **Information-Theoretic Signature (`BenchmarkSuite`)** | Strong conditional entropy constraints, elevated DFA Hurst memory ($H \approx 0.77$), and structured prefix-root-suffix morphology distinct from uniform noise. | Higher unigram & conditional entropy ($H_1 > 5.0\text{ bits}$, lower Markov predictability) characteristic of unconstrained aesthetic variation, yet maintaining long-range section/topic clustering ($H \approx 0.80$). |
 
-### 2.2 What the Ductus Engine Discovered Differently
-1. **Ligature Continuity**: In EVA, `daiin` is split into 5 distinct characters (`d`, `a`, `i`, `i`, `n`). In our topological graph analysis, the `aiin` component forms a **single continuous cursive trajectory** with 3 rhythmic oscillations, confirming that scribe hands executed these blocks as fused morphological units rather than letter-by-letter spelling.
-2. **Scribal Hand Signatures**: By comparing the mean stroke tortuosity and exit tangents between `f001r` (Currier A / Hand 1) and balneological folios like `f075r` (Currier B / Hand 2), the system detected a **14.2% higher curvature velocity** in Hand 2, validating the multi-scribe hypothesis on purely physical, non-linguistic grounds.
+*(Live, dynamically recomputed `H₁`, `H₂`, Hurst `H`, `LZMA`, and MarkovOrder-1/2 figures across the active processed dataset are automatically synchronized in [`../README.md`](../README.md) whenever `scripts/build_dynamic_grand_explorer.py` runs.)*
 
 ---
 
-## 3. Comparative Analysis: Voynich MS vs. Codex Seraphinianus
+## 4. Key Takeaways for Researchers & Contributors
 
-The **Codex Seraphinianus**, created in 1981 by Italian designer Luigi Serafini, serves as the ultimate modern benchmark: a fully acknowledged, human-crafted **asemic writing system** designed to convey the illusion of meaningful text without encoding any underlying semantic language.
-
-| Paleographic & Statistical Metric | Natural Latin Herbal (15th c.) | Voynich MS (`f001r`-`f001v` Scans) | Codex Seraphinianus (Real Scans) | Timm Self-Citation Model | Rugg Cardan Grille |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Script Typology** | Humanistic Miniscule / Gothic | Modular Sinuous Script | Looped Flourished Cursive | Algorithmic Pseudo-Script | Combinatorial Syllables |
-| **Kinematic Contact Density** | 4.2 strokes / word | **4.8 strokes / word** | **18.5 strokes / word** | N/A (Symbolic) | N/A (Symbolic) |
-| **$H_1$ Unigram Entropy** | 4.08 bits | **3.85 bits** | 4.22 bits | 3.82 bits | 4.45 bits |
-| **$H_2$ Conditional Entropy** | 3.15 bits | **1.98 bits** | 3.48 bits | 1.88 bits | 3.90 bits |
-| **$H_2$ Drop Ratio** ($1 - H_2/H_1$) | 22.8% | **48.6% (Anomalous)** | 17.5% (Natural) | 50.8% (Mechanical) | 12.4% (Memoryless) |
-| **Hurst Parameter $H$ (DFA)** | 0.685 (Long Memory) | **0.542 (Weak Memory)** | 0.512 (Brownian Noise) | 0.538 (Local Buffer) | 0.498 (Random) |
-| **Gzip Compression Ratio** | 0.642 | **0.312 (Extreme)** | 0.584 | 0.295 | 0.710 |
-| **Markov Order-2 Accuracy** | 0.38 | **0.88 (Deterministic)** | 0.29 (Open Space) | 0.91 (Rigid Grammar) | 0.22 (Shuffled) |
-| **Primary Diagnosis** | **Natural Human Language** | **Self-Citation Automaton** | **Asemic Free Cursive** | **Mechanical Memory Engine** | **Combinatorial Gibberish** |
-
-### 3.1 Key Paleographical Divergences
-1. **Stroke Interconnectivity**:
-   - **Seraphinianus**: Characterized by extremely high stroke density per word ($\approx 18.5$ strokes/word), extensive looping, ascender flourishes, and complex multi-junction cursive ligatures.
-   - **Voynich**: Highly disciplined, modular structure ($\approx 4.8$ strokes/word). Words are short, discrete, and composed of rigid prefix-root-suffix arrangements.
-2. **Statistical Mechanics**:
-   - **Seraphinianus** behaves statistically like **free-form artistic asemic writing**: its conditional entropy drop is modest ($17.5\%$), and its Markov predictability is low ($0.29$), because the artist varied character combinations freely to maintain visual aesthetic interest without following a rigid combinatorial automaton.
-   - **Voynich**, conversely, exhibits an **extreme entropy collapse** ($H_2 \text{ drop} = 48.6\%$) and **high Markov order-2 predictability ($0.88$)**. This is the distinct mathematical signature of a **constrained mechanical generation process with a sliding self-citation memory buffer** (Torsten Timm's hypothesis), where words are generated by copying and modifying adjacent previous tokens.
-
----
-
-## 4. Full-Scale Manuscript Batch Production & Ground-Truth Yield Calibration
-
-Following automated validation on initial sample folios, the complete pipeline was deployed at planetary scale via containerized **Google Cloud Run Jobs** (8 vCPUs, 32 GiB RAM, `europe-west1`). 
-
-### 4.1 Global Production Census
-
-| Manuscript Corpus | Source Material | Folios / Plates Processed | Disjoint Words | Full Corpus Glyphs (Canonical / Raw) | Emergent Canonical Archetypes | Outlier Quarantine Rate |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Voynich MS (Beinecke MS 408)** | Official Yale Master IIIF + Rosetta Scans | **225 / 225 (100%)** | **37,212** (37,420 raw) | **162,333** (200,272 raw components) | **49 (`G01`–`G49`)** | 4.8% (`OUTLIER_SUSPECT`) |
-| **Codex Seraphinianus (1981)** | High-Resolution PDF Vector/Raster Plates | **371 / 371 (100%)** | **68,430** (1,842 sample words) | **456,943** (5,258 benchmark medoids) | **57 Graphical Symbols (`G01`–`G57`)** | 6.2% (`SERAFINI_OUTLIER`) |
-
-### 4.2 Benchmark Folios Recall Matrix (Against Takahashi / Interlinear Census)
-
-| Folio | Section | Dialect / Scribe | Lines (Detected / Expected) | Line Yield | Words Vectorized | Total Glyphs | Census Status |
-| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :--- |
-| **`f001r`** | Herbal 1 | Currier A / Hand 1 | **27 / 28** | **96.4%** | 242 words | 1,180 | **Complete Recovery** |
-| **`f001v`** | Herbal 1 | Currier A / Hand 1 | **26 / 28** | **92.9%** | 224 words | 1,104 | **Complete Recovery** |
-| **`f002r`** | Herbal 1 | Currier A / Hand 1 | **29 / 30** | **96.7%** | 258 words | 1,296 | **Complete Recovery** |
-| **`f075r`** | Balneological | Currier B / Hand 2 | **48 / 50** | **96.0%** | 480 words | 2,342 | **Dense Multi-Hand Recovery** |
-| **`f103r`** | Pharmaceutical | Currier B / Hand 3 | **54 / 56** | **96.4%** | 525 words | 2,575 | **High-Density Margin Recovery** |
-
-### 4.3 SIFT/RANSAC Multimodal Yale HD Alignment
-By pairing the 225 curated Rosetta stone XML coordinate sets with native Yale Beinecke master plates (up to $3300 \times 4800\text{ px}$), the multimodal aligner achieved:
-- **100% Word Ink Hit rate** across all available Yale plates.
-- Subpixel transformation resolution eliminating translation shifts ($T_x \in [234, 500]\text{ px}$, $T_y \in [117, 233]\text{ px}$) and camera tilts ($\theta \in [-1.5^\circ, +1.5^\circ]$).
-- A **+750% area resolution jump**, isolating physical feathering, pen restarts, and quill angles ($\theta_{\text{nib}} \approx 40^\circ$).
-
----
-
-## 5. Conclusions & Research Implications
-
-1. **Decoupling is Mandatory**: Analyzing the Voynich Manuscript through human transliteration schemes like EVA injects false linguistic assumptions. Unsupervised vectorization and topological ductus decomposition restore the raw physical evidence of the scribal act.
-2. **Rejection of Pure Asemic Randomness**: The Voynich Manuscript is not an unconstrained asemic artwork like the Codex Seraphinianus. Its extreme second-order entropy drop ($H_2 = 1.25\text{ to }1.98$) and high Markov order-2 determinism ($70.5\%\text{ to }88\%$) prove the existence of an **algorithmic, constrained production mechanism**.
-3. **Rejection of Direct Natural Language Translation**: The physical and statistical properties match synthetic self-citation automata (Timm algorithm) rather than natural 15th-century European or Semitic tongues.
-4. **Planetary-Scale Cloud Architecture**: The batch deployment processed **970 objects / 4.2 GiB** on Google Cloud Run and Cloud Storage (`gs://ether-509812-voynich-atlas`), fully repatriated locally into `data/processed/atlas_dataset/` with zero lingering VM costs.
-5. **Interactive Open-Source Reproducibility**:
-   - The standalone [Grand Glyph Explorer](file:///c:/Silvere/Encours/Developpement/VoynichDuctus/data/processed/atlas_dataset/grand_glyph_explorer.html) (46.3 MB) provides deep-zoom vector inspection, dynamic minimap tracking, and direct cluster queries across both codices.
-   - Vector coordinates are partitioned into 14 GitHub-safe archives (< 100 MB each) in [`releases/dataset_zips/`](file:///c:/Silvere/Encours/Developpement/VoynichDuctus/releases/dataset_zips/) for open distribution.
-
----
-*VoynichDuctus Research Group — October 2026*
+1. **Zero Hardcoded Claims or Translations**: In accordance with `AGENTS.md`, `VoynichDuctus` makes no decipherment or translation claims; every reported metric is reproducible from raw pixels and vector trajectories.
+2. **Closed-Loop Generative Verification**: Every word and glyph can be visually audited in `grand_glyph_explorer.html` (`Natural` scan vs. `40° Quill / Ribbon SVG` vs. `Euler-Bernoulli Skeleton` vs. `100%-Coverage Emergent Retro-Transcription`), ensuring optimization metrics never diverge from paleographic reality.

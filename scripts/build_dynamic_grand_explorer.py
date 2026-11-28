@@ -577,9 +577,39 @@ def main(skip_catalogue: bool = False):
     voynich_dir = base_out / "voynich"
     serafini_dir = base_out / "seraphinianus"
 
+    def _refresh_cat_svgs(cat_dict: dict, p_dir: Path) -> None:
+        by_page: dict = {}
+        for arch in cat_dict.get("alphabet", []):
+            ex_p = arch.get("exemplar_page_id", "")
+            if ex_p:
+                by_page.setdefault(ex_p, set()).add(arch.get("exemplar_id", ""))
+            for s_i in arch.get("sample_instances", []):
+                if isinstance(s_i, dict) and s_i.get("page_id") and s_i.get("glyph_id"):
+                    by_page.setdefault(s_i["page_id"], set()).add(s_i["glyph_id"])
+        svg_map: dict = {}
+        for pid, gids in by_page.items():
+            pf = p_dir / f"{pid}.json"
+            if pf.exists():
+                try:
+                    pd = json.loads(pf.read_text(encoding="utf-8"))
+                    for g in pd.get("glyphs", []):
+                        gid = g.get("glyph_id", "")
+                        if gid in gids:
+                            svg_map[gid] = (g.get("svg_content", ""), g.get("euler_svg_content", ""))
+                except Exception:
+                    pass
+        for arch in cat_dict.get("alphabet", []):
+            ex_id = arch.get("exemplar_id", "")
+            if ex_id in svg_map and svg_map[ex_id][0]:
+                arch["exemplar_svg_content"], arch["exemplar_euler_svg_content"] = svg_map[ex_id]
+            for s_i in arch.get("sample_instances", []):
+                if isinstance(s_i, dict) and s_i.get("glyph_id") in svg_map and svg_map[s_i["glyph_id"]][0]:
+                    s_i["svg_content"], s_i["euler_svg_content"] = svg_map[s_i["glyph_id"]]
+
     if skip_catalogue and (voynich_dir / "voynich_alphabet_catalogue.json").exists():
         with open(voynich_dir / "voynich_alphabet_catalogue.json", "r", encoding="utf-8") as f:
             v_cat_raw = json.load(f)
+        _refresh_cat_svgs(v_cat_raw, voynich_dir / "pages")
     else:
         print("[*] Discovering Natural Emergent Canonical Alphabet from Voynich pages...")
         v_cat_raw = rebuild_dual_catalogue_from_pages(
@@ -597,6 +627,7 @@ def main(skip_catalogue: bool = False):
     if skip_catalogue and (serafini_dir / "seraphinianus_alphabet_catalogue.json").exists():
         with open(serafini_dir / "seraphinianus_alphabet_catalogue.json", "r", encoding="utf-8") as f:
             s_cat_raw = json.load(f)
+        _refresh_cat_svgs(s_cat_raw, serafini_dir / "pages")
     else:
         print("[*] Discovering Natural Emergent Canonical Alphabet from Seraphinianus pages...")
         s_cat_raw = rebuild_dual_catalogue_from_pages(

@@ -263,17 +263,20 @@ To serve as an automated laboratory across heterogeneous manuscripts, `VoynichDu
 
 ---
 
-## 6. Biomechanical Millimeter Quill-Bernoulli Kinematics
+## 6. Biomechanical Millimeter Quill-Bernoulli Kinematics (`humanist_quill_mm_v4`)
 
-`CalligraphicVectorizer` and `VectorExporter` operate 100% in physical millimeters (`mm`, zero pixel constants and zero box-relative auto-scaling):
+`CalligraphicVectorizer` and `VectorExporter` operate 100% in physical millimeters (`mm`, zero pixel constants and zero box-relative auto-scaling), enforcing the authentic paleographic laws of each script (detailed in [`docs/PALEOGRAPHIC_CLUES_AND_DUCTUS_GUIDE.md`](docs/PALEOGRAPHIC_CLUES_AND_DUCTUS_GUIDE.md)):
 
-1. **Fixed Physical Instrument Scale (`mm`)**:
-   - **Voynich (`single_stroke_mode=False`, `max_strokes=4`)**: `40°` beveled goose quill ($w_{\text{nib}} \approx 0.45\text{ mm}$, chisel edge $\approx 0.13\text{ mm}$, max pressed *plein* $\le 0.92\text{ mm}$).
-   - **Codex Seraphinianus (`single_stroke_mode=True`, `max_strokes=1`)**: Continuous cursive nib ($w_{\text{nib}} \approx 0.42\text{ mm}$) solved via an Eulerian / Chinese-Postman tour directly on the homotopy-preserving skeleton graph.
-   - **Sub-Nib Impossibility Gate**: Marks $\le 0.55\text{ mm}$ or $\le 0.35\text{ mm}^2$ derender strictly as stationary nib impacts (`is_impact=True`, $\text{length}=0.0\text{ mm}$).
-   - **Macro Ceiling**: Shapes $> 15\text{ mm}$ keep physical nib width capped at $\le 0.92\text{ mm}$ (`is_macro_non_scribal=True`), and `VectorExporter.to_svg` renders true variable-width nib + pressure ribbons in physical scale (`1.60 mm` minimum viewport).
-2. **Economy of Motion & Hole-Safe Pressure Profiling**:
-   - Chains junction segments when on-vellum bending cost in `mm` beats physical pen-lift cost ($1.45\text{ mm}$), splices `'3'`-cusp bounce-back tongues, minimizes hand air-travel across strokes, and infers smooth muscular pressure $p(s)$ clamped outside interior loop cavities (`dist_to_hole`).
+1. **Voynich Manuscript — 15th-Century Italian Humanist Cursive (`single_stroke_mode=False`, `max_strokes=4`)**:
+   - **40° Right-Handed Split Goose Quill**: Nominal nib $w_{\text{nib}} \approx 0.45\text{ mm}$, thin chisel edge $\approx 0.13\text{ mm}$, max pressed *plein* $\le 0.92\text{ mm}$ (`atan2(-dy, dx)` Cartesian bevel projection).
+   - **Single-Gesture Counter-Clockwise Loops & `[n]` Finials** (*Lisa Fagin Davis 2022; Voynich.nu*): Closed bowls (`o`, `e`, `8`, `9`) execute as continuous counter-clockwise (`CCW`) loops (heavy down-left *plein*, unloaded upward $+40^\circ$ *délié* closure); word-final EVA `[n]` (`in`/`iin`) preserves its unbroken down-right $\to$ upward-left finial flourish.
+   - **Two-Phase Tall Gallows (`k`, `t`, `p`, `f`)**: Straight vertical hampes are pulled **top-to-bottom first** (welded straight through crossings with zero medial-axis Y-junction kinks), followed by the upper crossbar and head loop(s).
+   - **Analytical 4-Control-Point Cubic Bézier Spines**: Fitted via regularized least squares (`_fit_cubic_bezier_piece`) within $0.22\text{ mm}$ tolerance, eliminating sub-nib pixel-staircase tremor by construction.
+2. **Codex Seraphinianus — Strict Left-to-Right Continuous Cursive Ribbon (`single_stroke_mode=True`)**:
+   - Continuous nib ($w_{\text{nib}} \approx 0.42\text{ mm}$) entering at the **leftmost free endpoint** and progressing **strictly Left-to-Right (`x_start <= x_end`)**, splicing self-crossing loops by tangent continuity while isolating detached supralinear/infralinear accents and dots (`is_diacritic=True`).
+3. **Closed-Loop Word Re-Segmentation & Self-Calibration (`autotune_ductus_loop.py`)**:
+   - Wide candidate slices ($\ge 3.10\text{ mm}$) that exhaust all 4 strokes with $\ge 14\%$ ($\ge 0.35\text{ mm}^2$) uncovered ink are automatically re-cut at their deepest hole-safe ink valley (`refine_glyph_slices_with_ductus`).
+   - Physical parameters are self-calibrated against a 28-glyph multi-scribe Paleographic Judge (`scripts/autotune_ductus_loop.py --autotune` $\to$ `calibrated_ductus_params.json`), while `codicology.py` automatically profiles **Lisa Fagin Davis's 5 Scribes** (`[n]`, `[k]`, `[f]`, `bridge-gallows`) alongside **Layfield & Davis (2026) Singulions**.
 
 ---
 
@@ -299,13 +302,13 @@ In Panel 4 of the Explorer, the number of physical components $N$ extracted insi
 Every execution of `scripts/build_dynamic_grand_explorer.py` dynamically recomputes and injects the exact corpus counts and `BenchmarkSuite` diagnostics from `data/processed/atlas_dataset/` into both `grand_glyph_explorer.html` and the block below (zero hardcoded statistics):
 
 <!-- LIVE_CORPUS_STATS_START -->
-*Auto-synchronized from `data/processed/atlas_dataset/` on `2026-11-28 15:50:36` via `scripts/build_dynamic_grand_explorer.py`:*
+*Auto-synchronized from `data/processed/atlas_dataset/` on `2026-11-28 20:31:14` via `scripts/build_dynamic_grand_explorer.py`:*
 
 | Metric / Database Scope | Voynich Manuscript (Beinecke MS 408 · 225 mm) | Codex Seraphinianus (1981 · 350 mm) |
 | :--- | :--- | :--- |
-| **Indexed Dataset Pages (Canvas Stubs)** | **225** folios (37,601 words, 157,117 glyphs) | **371** pages (63,999 words, 379,735 glyphs) |
+| **Indexed Dataset Pages (Canvas Stubs)** | **225** folios (37,601 words, 157,396 glyphs) | **371** pages (63,999 words, 379,736 glyphs) |
 | **Active HD Reprocessed Set** | **225** HD folios (`f100r, f100v, f101r1, f101v2, f102r1, f102r2, f102v1, f102v2`) | **352** HD plates (`serafini_p002, serafini_p004, serafini_p006, serafini_p008, serafini_p010, serafini_p011, serafini_p012, serafini_p013`) |
-| **Processed Words & Glyphs (`GenerativeTypewriterDecomposer`)** | **37,601** words · **157,117** isolated glyphs | **63,999** words · **379,735** isolated glyphs |
+| **Processed Words & Glyphs (`GenerativeTypewriterDecomposer`)** | **37,601** words · **157,396** isolated glyphs | **63,999** words · **379,736** isolated glyphs |
 | **Live Canonical Alphabet Size (100% Coverage)** | **41** emergent archetypes | **56** emergent archetypes |
 
 | Corpus / Seeded Control (`BenchmarkSuite`) | Evaluated Scope | $H_1$ (bits) | $H_2$ Cond. (bits) | Hurst $H$ (DFA) | LZMA Ratio | Markov Top-1 |
@@ -357,19 +360,22 @@ Because `VoynichDuctus` is architected as a **script-agnostic paleography engine
 
 ```python
 from voynich_ductus.ingestion.metric_scale import MetricScaleCalibration
-from voynich_ductus.vectorizer.calligraphic_vectorizer import CalligraphicVectorizer
-from voynich_ductus.clustering.glyph_clusterer import GlyphClusterer
+from voynich_ductus.vectorizer.calligraphic_tracker import CalligraphicVectorizer
+from voynich_ductus.clustering.glyph_catalogue import GlyphCatalogue
 
 # 1. Calibrate physical resolution for any custom manuscript (e.g., 260 mm folio height at 3000 px)
-calib = MetricScaleCalibration(image_height_px=3000, physical_height_mm=260.0)
+calib = MetricScaleCalibration(manuscript_type="voynich", image_height_px=3000)
 
-# 2. Reconstruct scribal ductus trajectories (x, y, t, width)
-vectorizer = CalligraphicVectorizer(nib_angle_deg=40.0, single_stroke_mode=False, max_strokes=4)
-ductus_result = vectorizer.vectorize_glyph(binary_glyph_mask)
+# 2. Reconstruct scribal ductus trajectories [(y, x, width_px), ...] in physical millimeters
+vectorizer = CalligraphicVectorizer(nib_angle_deg=40.0)
+strokes = vectorizer.extract_calligraphic_ductus(
+    binary_glyph_mask, single_stroke_mode=False, max_strokes=4, scale_calib=calib
+)
 
-# 3. Induce emergent canonical archetypes without human labels
-clusterer = GlyphClusterer(n_clusters=40)
-labels = clusterer.fit_predict(feature_matrix)
+# 3. Induce parameter-free emergent canonical archetypes (Kneedle-Fisher elbow, zero human labels)
+catalogue = GlyphCatalogue(target_alphabet_size=None).build_catalogue(
+    glyph_records, corpus_type="voynich", scale_calib=calib
+)
 ```
 
 ---
@@ -399,21 +405,35 @@ python data/processed/atlas_dataset/serve_multithreaded.py
 # Open http://localhost:8000/grand_glyph_explorer.html in your browser
 ```
 
-### C. Running the Pipeline, Diagnostics & Test Suite
+### C. Running the Pipeline, Paleographic Judge & Test Suite
 
 ```bash
-# 1. Run the complete deterministic test suite (pytest)
+# 1. Run all 68 deterministic unit & integration tests
 pytest tests/ -v
 
-# 2. Run the formal information-theoretic diagnostics benchmark
+# 2. Run the Paleographic Judge & closed-loop self-calibration (--autotune)
+python scripts/autotune_ductus_loop.py --tag check
+python scripts/autotune_ductus_loop.py --autotune --rounds 14
+
+# 3. Fast selective reprocessing (e.g., first 5 pages per manuscript) + Explorer sync
+python scripts/reprocess_full_codex.py --force --pages "f1r,f1v,f2r,f2v,f3r,serafini_p002,serafini_p004,serafini_p006,serafini_p008,serafini_p010,serafini_p030" --workers 3
+
+# 4. Run the standalone information-theoretic diagnostics benchmark
 python scripts/run_comprehensive_diagnostics.py
 
-# 3. Calibrate quill physics on BnF Gallica medieval plates & synthetic sheets
-python scripts/generate_training_plates_and_train.py
-
-# 4. Rebuild the full multi-codex dataset and interactive Grand Glyph Explorer
+# 5. Rebuild only the emergent catalogues, live stats & interactive Grand Glyph Explorer
 python scripts/build_dynamic_grand_explorer.py
 ```
+
+### D. Complete Documentation Guide (`docs/`)
+
+Every model equation, paleographic reference, and operational workflow is documented without overlap across three dedicated files in [`docs/`](docs/):
+
+| Document | Scope & Contents |
+| :--- | :--- |
+| **[`docs/PALEOGRAPHIC_CLUES_AND_DUCTUS_GUIDE.md`](docs/PALEOGRAPHIC_CLUES_AND_DUCTUS_GUIDE.md)** | **Complete v4 Model Specification**: Metric `mm`/`dmm` calibration, hysteresis & hole recovery, `GenerativeTypewriterDecomposer` + closed-loop word recutting, Voynich Italian Humanist Cursive vs. Seraphinianus Left-to-Right laws, 4-pt Cubic Bézier fitting, Paleographic Judge equations, and Lisa Fagin Davis 5-Scribe forensic tells. |
+| **[`docs/PALEOGRAPHY_SYNTHESIS_REPORT.md`](docs/PALEOGRAPHY_SYNTHESIS_REPORT.md)** | **Scientific & Paleographic Research Synthesis**: Epistemic critique of EVA circularity, grounding in Lisa Fagin Davis (2022) & Layfield-Davis (2026) Singulions, and comparative diagnostics between Voynich, *Codex Seraphinianus*, and synthetic baselines. |
+| **[`docs/PROJECT_STATUS_REPORT.md`](docs/PROJECT_STATUS_REPORT.md)** | **Architecture, Module Inventory & Operations Guide**: Package-by-package map of `src/voynich_ductus/`, fast selective vs. full-codex CLI workflows, and 4-tier data lifecycle. |
 
 ---
 
