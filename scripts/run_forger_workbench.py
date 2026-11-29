@@ -33,11 +33,11 @@ from voynich_ductus.ingestion.metric_scale import MetricScaleCalibration
 
 VOYNICH_WORKBENCH_PAGES = ["f1r", "f1v", "f2r", "f2v", "f3r"]
 SERAFINI_WORKBENCH_PAGES = [
-    "serafini_p002",
-    "serafini_p004",
-    "serafini_p006",
-    "serafini_p008",
-    "serafini_p010",
+    "serafini_p011",
+    "serafini_p012",
+    "serafini_p013",
+    "serafini_p014",
+    "serafini_p016",
     "serafini_p030",
 ]
 

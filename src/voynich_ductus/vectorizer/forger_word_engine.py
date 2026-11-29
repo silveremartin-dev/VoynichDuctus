@@ -26,6 +26,7 @@ from skimage.morphology import skeletonize
 from voynich_ductus.ingestion.glyph_segmenter import GlyphSegmenter
 from voynich_ductus.ingestion.metric_scale import MetricScaleCalibration
 from voynich_ductus.vectorizer.calligraphic_tracker import CalligraphicVectorizer
+from voynich_ductus.vectorizer.junction_resolver import JunctionResolver
 from voynich_ductus.vectorizer.stroke_graph import StrokeGraphExtractor
 
 
@@ -156,6 +157,19 @@ class ForgerWordEngine:
                     ink_field[hm] = 0.0
                 elif not is_serafini:
                     support_mask |= hm
+
+        # On Voynich, remove detached background specks < 0.15 mm^2 (~32 px) when genuine letters exist
+        if not is_serafini and np.any(support_mask):
+            min_speck_px = max(6, int(round(0.15 * (ppm ** 2))))
+            lbl_s, num_s = label(support_mask, structure=np.ones((3, 3), dtype=bool))
+            if num_s > 1:
+                clean_s = np.zeros_like(support_mask)
+                for sid in range(1, num_s + 1):
+                    sm = (lbl_s == sid)
+                    if int(np.sum(sm)) >= min_speck_px:
+                        clean_s |= sm
+                if np.any(clean_s):
+                    support_mask = clean_s
 
         return ink_field, support_mask, holes_mask
 
@@ -544,8 +558,8 @@ class ForgerWordEngine:
             cw_mm = (x1_c - x0_c) * mm_per_px
             ch_mm = (y1_c - y0_c) * mm_per_px
 
-            # Check if cm is a wide ligature chain (> 2.55 mm, or > 3.95 mm if tall gallows) with clean baseline valleys
-            split_thr_mm = 3.95 if ch_mm >= 2.55 else 2.55
+            # Check if cm is a wide ligature chain (> 3.45 mm, or > 4.25 mm if tall gallows) with clean baseline valleys
+            split_thr_mm = 4.25 if ch_mm >= 2.55 else 3.45
             if cw_mm > split_thr_mm:
                 # Protect enclosed holes AND upper gallows bridges from valley cuts
                 forb = np.zeros(W, dtype=bool)
@@ -554,7 +568,7 @@ class ForgerWordEngine:
                     hx = np.where(lbl_hc == hid_c)[1]
                     if len(hx) > 0:
                         forb[max(0, int(hx.min()) - 1) : min(W, int(hx.max()) + 2)] = True
-                if ch_mm >= 2.55 and cw_mm <= 4.15:
+                if ch_mm >= 2.55 and cw_mm <= 4.35:
                     y_top_lim = y0_c + max(2, int(round(0.42 * (y1_c - y0_c))))
                     top_occ = np.any(cm[y0_c:y_top_lim, x0_c:x1_c], axis=0)
                     tx_i = np.where(top_occ)[0]
@@ -564,7 +578,7 @@ class ForgerWordEngine:
 
                 col_mass = np.sum(ink_field * cm, axis=0)
                 sm_mass = gaussian_filter1d(col_mass, sigma=max(1.0, 0.14 * ppm))
-                min_pitch_px = max(4, int(round(1.05 * ppm)))
+                min_pitch_px = max(4, int(round(1.15 * ppm)))
                 peak_w_px = max(5, int(round(1.55 * ppm)))
                 cand_v = []
                 for vx in range(x0_c + min_pitch_px, x1_c - min_pitch_px):
@@ -574,7 +588,7 @@ class ForgerWordEngine:
                         lp = float(np.max(sm_mass[max(x0_c, vx - peak_w_px) : vx]))
                         rp = float(np.max(sm_mass[vx + 1 : min(x1_c, vx + peak_w_px + 1)]))
                         mp = min(lp, rp)
-                        if mp > 0.4 and (sm_mass[vx] / mp) <= 0.56 and np.sum(cm[:, vx]) <= 0.68 * ppm:
+                        if mp > 0.4 and (sm_mass[vx] / mp) <= 0.48 and np.sum(cm[:, vx]) <= 0.50 * ppm:
                             cand_v.append(vx)
                 cand_v.sort(key=lambda v: sm_mass[v])
                 kept_v: List[int] = []
@@ -615,15 +629,23 @@ class ForgerWordEngine:
         word_strokes: List[Dict[str, Any]] = []
         residual = ink_field.copy()
 
+        # Physical stroke budget for entire word based on envelope width
+        word_w_mm = W * mm_per_px
+        max_word_strokes = max(2, min(8, int(round(1.25 * (word_w_mm / 1.35) + 1.2))))
+
         for reg_idx, reg_m in enumerate(work_regions):
             ys_r, xs_r = np.where(reg_m)
             ry0, ry1 = int(ys_r.min()), int(ys_r.max()) + 1
             rx0, rx1 = int(xs_r.min()), int(xs_r.max()) + 1
             sub_m = reg_m[ry0:ry1, rx0:rx1]
-            # Extract biomechanical 40° quill strokes on this region (up to 6 if benched gallows like 'cth' / 'ckh')
             reg_w_mm = (rx1 - rx0) * mm_per_px
             reg_h_mm = (ry1 - ry0) * mm_per_px
-            budget = 6 if (reg_h_mm >= 2.45 and reg_w_mm >= 2.10) else 4
+            if reg_w_mm < 1.45:
+                budget = 2
+            elif reg_w_mm < 2.65:
+                budget = 3
+            else:
+                budget = 4 if reg_h_mm < 2.55 else 5
             sts = self.cal_tracker.extract_calligraphic_ductus(
                 sub_m, single_stroke_mode=False, max_strokes=budget, scale_calib=scale_calib
             )
@@ -631,20 +653,25 @@ class ForgerWordEngine:
                 w_pts = [(p[0] + ry0, p[1] + rx0, p[2]) for p in s.get("points", [])]
                 if not w_pts:
                     continue
+                arc_mm = CalligraphicVectorizer._polyline_arc_mm(w_pts, mm_per_px)
+                # Discard stationary impacts or micro-specks inside words (< 0.35 mm arc or <= 2 pts)
+                if s.get("is_impact", False) or s.get("is_dot", False) or len(w_pts) <= 2 or arc_mm < 0.35:
+                    continue
+
                 # Refine Bézier control points & width against the live unexplained grayscale residual!
-                if not s.get("is_impact", False) and len(w_pts) >= 4:
+                if len(w_pts) >= 4:
                     w_pts = self._refine_bezier_stroke_on_grayscale(w_pts, residual, ink_field, holes_mask, ppm)
 
                 pred_f = self.render_stroke_field(w_pts, (H, W), gain=1.0)
                 # Verify stroke explains genuine remaining grayscale ink (reject ghost/retrace strokes!)
                 explained_mass = float(np.sum(np.minimum(residual, pred_f)))
                 pred_mass = max(1e-4, float(np.sum(pred_f)))
-                if len(word_strokes) > 0 and not s.get("is_impact", False):
-                    if (explained_mass / pred_mass) < 0.16 and explained_mass < 0.08 * (ppm ** 2):
+                if len(word_strokes) > 0:
+                    if (explained_mass / pred_mass) < 0.18 and explained_mass < 0.10 * (ppm ** 2):
                         continue
 
                 # Subtract explained ink from word residual!
-                residual = np.maximum(0.0, residual - 1.12 * pred_f)
+                residual = np.maximum(0.0, residual - 1.10 * pred_f)
                 arc_mm = CalligraphicVectorizer._polyline_arc_mm(w_pts, mm_per_px)
                 mean_w = float(np.mean([p[2] for p in w_pts]))
                 word_strokes.append({
@@ -659,11 +686,39 @@ class ForgerWordEngine:
                     "nib_angle_deg": self.nib_angle_deg,
                     "mean_width": round(mean_w, 2),
                     "mean_width_mm": round(mean_w * mm_per_px, 3),
-                    "is_impact": bool(s.get("is_impact", False)),
-                    "is_dot": bool(s.get("is_dot", False)),
+                    "is_impact": False,
+                    "is_dot": False,
                     "is_diacritic": False,
+                    "is_loop": s.get("is_loop", False),
+                    "is_stem": s.get("is_stem", False),
                     "px_per_mm": ppm,
                 })
+
+        # Word-Level Collinear Chaining: Mend broken dry-ink pieces of same continuous stroke
+        if len(word_strokes) > 1:
+            chained: List[Dict[str, Any]] = []
+            for st in word_strokes:
+                if not chained:
+                    chained.append(st)
+                    continue
+                prev = chained[-1]
+                gap_mm = math.hypot(st["start"][0] - prev["end"][0], st["start"][1] - prev["end"][1]) * mm_per_px
+                # Collinear if gap <= 0.42 mm and neither is a loop
+                if gap_mm <= 0.42 and not prev.get("is_loop") and not st.get("is_loop"):
+                    cos_t = JunctionResolver._tangent_cosine(prev["points"], st["points"], k=max(2, int(round(0.28 * ppm))))
+                    if cos_t >= 0.35:
+                        comb_pts = prev["points"] + (st["points"][1:] if gap_mm < 0.08 else st["points"])
+                        prev["points"] = comb_pts
+                        prev["end"] = st["end"]
+                        prev["length"] = float(len(comb_pts))
+                        prev["length_mm"] = round(CalligraphicVectorizer._polyline_arc_mm(comb_pts, mm_per_px), 3)
+                        continue
+                chained.append(st)
+            word_strokes = chained
+
+        # Cap total word strokes by global budget
+        if len(word_strokes) > max_word_strokes:
+            word_strokes = word_strokes[:max_word_strokes]
 
         # Order word strokes Left-to-Right (preserving stem-before-head order inside multi-stroke gallows)
         word_strokes.sort(

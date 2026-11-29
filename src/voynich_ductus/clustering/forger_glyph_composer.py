@@ -592,8 +592,22 @@ class ForgerGlyphComposer:
                     "composition_rule": "gallows_disentangled" if (left_bench and right_bench) else "gallows_unit",
                 })
 
-            # 2. Group remaining low/medium strokes by physical touch (`clearance <= 0.16 mm`) + Humanist Bowl Rules
-            rem = [i for i in range(n_s) if not assigned[i]]
+            # 2. Group remaining low/medium strokes by physical touch (`clearance <= 0.38 mm`) + Humanist Bowl Rules
+            # Identify overhead plumes / marks (e.g. overhead loop of 'sh', sits in top half of word above base strokes)
+            is_overhead = [False] * n_s
+            for i in range(n_s):
+                if assigned[i] or infos[i]["is_tall_stem"] or infos[i]["is_closed_bowl"]:
+                    continue
+                # If stroke is small-to-medium (h_mm <= 1.85, w_mm <= 2.25) and has a substantive base stroke beneath it
+                has_base = any(
+                    j != i and not assigned[j] and (infos[j]["raw_y0"] >= infos[i]["raw_y1"] - max(2, int(round(0.25 * ppm))))
+                    and max(0.0, min(infos[i]["raw_x1"], infos[j]["raw_x1"]) - max(infos[i]["raw_x0"], infos[j]["raw_x0"])) * mm_per_px >= 0.12
+                    for j in range(n_s)
+                )
+                if has_base:
+                    is_overhead[i] = True
+
+            rem = [i for i in range(n_s) if not assigned[i] and not is_overhead[i]]
             rem.sort(key=lambda i: infos[i]["raw_x0"])
 
             cur_grp: List[int] = []
@@ -612,6 +626,12 @@ class ForgerGlyphComposer:
                 uh_mm = (uy1 - uy0) * mm_per_px
                 min_clr = min(cls._stroke_clearance_mm(strokes[k], strokes[idx_r], mm_per_px) for k in cur_grp)
 
+                # Horizontal overlap with current group
+                grp_x0 = min(infos[k]["raw_x0"] for k in cur_grp)
+                grp_x1 = max(infos[k]["raw_x1"] for k in cur_grp)
+                ov_x = max(0.0, min(grp_x1, infos[idx_r]["raw_x1"]) - max(grp_x0, infos[idx_r]["raw_x0"])) * mm_per_px
+                dx_c = abs(infos[cur_grp[0]]["cx"] - infos[idx_r]["cx"]) * mm_per_px
+
                 bowls_in_cur = sum(1 for k in cur_grp if infos[k]["is_closed_bowl"])
                 cand_is_bowl = infos[idx_r]["is_closed_bowl"]
 
@@ -619,20 +639,22 @@ class ForgerGlyphComposer:
                 # - Two bowls only combine if vertically stacked (`8`: |dx| <= 0.65 * dy and uw_mm <= 2.15)
                 # - A bowl + right minim (`a` = bowl + 1 short stroke) stops at 2 strokes and never absorbs a 3rd stroke
                 can_touch_bind = False
-                if len(cand_all) <= 3 and uw_mm <= 2.95:
+                if len(cand_all) <= 4 and uw_mm <= 2.95 and uh_mm <= 4.85:
                     if bowls_in_cur >= 1 and cand_is_bowl:
                         dx_b = abs(infos[cur_grp[0]]["cx"] - infos[idx_r]["cx"]) * mm_per_px
                         dy_b = abs(infos[cur_grp[0]]["cy"] - infos[idx_r]["cy"]) * mm_per_px
-                        if len(cand_all) == 2 and dx_b <= 0.72 * max(0.3, dy_b) and uw_mm <= 2.25 and min_clr <= 0.24:
+                        if len(cand_all) == 2 and dx_b <= 0.72 * max(0.3, dy_b) and uw_mm <= 2.25 and min_clr <= 0.28:
                             can_touch_bind = True
                     elif bowls_in_cur >= 1 and not cand_is_bowl:
-                        # Overhead `sh` plume above `[e/o]` OR tight touching right minim (`d`), max 2 strokes
+                        # Overhead `sh` plume above `[e/o]` OR tight touching right minim (`d`), max 2-3 strokes
                         v_above = (infos[cur_grp[0]]["raw_y0"] - infos[idx_r]["raw_y0"]) * mm_per_px
-                        if len(cand_all) == 2 and min_clr <= 0.14 and uw_mm <= 2.35 and (v_above >= 0.45 or infos[idx_r]["w_mm"] <= 0.95):
+                        if len(cand_all) <= 3 and (min_clr <= 0.36 or (ov_x >= 0.15 and min_clr <= 0.52)) and uw_mm <= 2.55:
                             can_touch_bind = True
                     elif not cand_is_bowl:
-                        # Open strokes (`c + i -> a`, `c + h -> ch`, `s + plume -> sh`): bind on physical touch!
-                        if min_clr <= 0.16 and uw_mm <= 2.85:
+                        # Open strokes (`c + i -> a`, `c + h -> ch`, `s + plume -> sh`): bind on physical touch or column overlap!
+                        if min_clr <= 0.38:
+                            can_touch_bind = True
+                        elif (ov_x >= 0.15 or dx_c <= 0.85) and min_clr <= 0.55:
                             can_touch_bind = True
 
                 if can_touch_bind:
@@ -651,6 +673,64 @@ class ForgerGlyphComposer:
                     "strokes": [strokes[k] for k in cur_grp],
                     "composition_rule": "physical_touch" if len(cur_grp) > 1 else "single_stroke",
                 })
+
+            # Attach overhead plumes to the best matching group beneath them
+            for oh_idx in range(n_s):
+                if not is_overhead[oh_idx] or assigned[oh_idx]:
+                    continue
+                oh_cx = infos[oh_idx]["cx"]
+                cand_grps = [
+                    g for g in word_groups
+                    if min(infos[k]["raw_y0"] for k in g["indices"]) >= infos[oh_idx]["raw_y1"] - max(2, int(round(0.25 * ppm)))
+                ]
+                if not cand_grps:
+                    cand_grps = list(word_groups)
+                if cand_grps:
+                    best_g = min(
+                        cand_grps,
+                        key=lambda g: abs(0.5 * (min(infos[k]["raw_x0"] for k in g["indices"]) + max(infos[k]["raw_x1"] for k in g["indices"])) - oh_cx)
+                    )
+                    best_g["indices"].append(oh_idx)
+                    best_g["strokes"].append(strokes[oh_idx])
+                    best_g["composition_rule"] = "overhead_attached"
+                    assigned[oh_idx] = True
+                else:
+                    word_groups.append({
+                        "indices": [oh_idx],
+                        "strokes": [strokes[oh_idx]],
+                        "composition_rule": "single_stroke",
+                    })
+                    assigned[oh_idx] = True
+
+            # Occam's Envelope Ceiling: A Voynich word cannot exceed max(1, ceil(W_mm / 0.85)) characters!
+            word_w_mm = (max(infos[i]["raw_x1"] for i in range(n_s)) - min(infos[i]["raw_x0"] for i in range(n_s))) * mm_per_px
+            max_word_glyphs = max(1, int(math.ceil(word_w_mm / 0.85)))
+            while len(word_groups) > max_word_glyphs:
+                best_merge_i = None
+                best_merge_clr = 99.0
+                for mi in range(len(word_groups) - 1):
+                    ga, gb = word_groups[mi], word_groups[mi + 1]
+                    comb_all = ga["indices"] + gb["indices"]
+                    u_w = (max(infos[k]["raw_x1"] for k in comb_all) - min(infos[k]["raw_x0"] for k in comb_all)) * mm_per_px
+                    bowls_cnt = sum(1 for k in comb_all if infos[k]["is_closed_bowl"])
+                    if bowls_cnt >= 2 or u_w > 3.25:
+                        continue
+                    clr = min(
+                        cls._stroke_clearance_mm(strokes[ka], strokes[kb], mm_per_px)
+                        for ka in ga["indices"] for kb in gb["indices"]
+                    )
+                    if clr < best_merge_clr:
+                        best_merge_clr = clr
+                        best_merge_i = mi
+                if best_merge_i is not None and best_merge_clr <= 0.65:
+                    ga = word_groups[best_merge_i]
+                    gb = word_groups[best_merge_i + 1]
+                    ga["indices"].extend(gb["indices"])
+                    ga["strokes"].extend(gb["strokes"])
+                    ga["composition_rule"] = "occam_ceiling_merge"
+                    word_groups.pop(best_merge_i + 1)
+                else:
+                    break
 
             # Sort groups Left-to-Right by leftmost stroke X (putting `[ch]` bench cleanly before `[t]` gallows!)
             word_groups.sort(key=lambda g: min(infos[k]["raw_x0"] for k in g["indices"]))
