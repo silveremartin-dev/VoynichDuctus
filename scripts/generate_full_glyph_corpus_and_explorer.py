@@ -2657,7 +2657,8 @@ def generate_explorer_html(
                             const gcx = 0.5 * (gx0 + gx1) * scaleX;
                             const instSpanMm = Math.max(g.width_mm || 0, g.height_mm || 0, (Math.max(gx1 - gx0, gy1 - gy0) * scaleY) / pxPerMm);
                             const archSpanMm = Math.max(0.6, arch.mean_width_mm || 0, arch.mean_height_mm || 0);
-                            const sIso = Math.max(0.72, Math.min(1.85, instSpanMm / archSpanMm));
+                            // Fixed physical scale (Rule 2): zero arbitrary box-relative stretching!
+                            const sIso = 1.0;
                             cStrokes.forEach(stMm => {{
                                 const ptsPx = stMm.map(p => [gcy + p[0] * sIso * pxPerMm, gcx + p[1] * sIso * pxPerMm, Math.max(1.2, p[2] * pxPerMm)]);
                                 drawForgerStrokeRibbon(ctx, ptsPx, drawCol, isVoynich);
@@ -3893,7 +3894,8 @@ def generate_explorer_html(
                             const gcx = 0.5 * (gx0 + gx1) - ox;
                             const instSpanMm = Math.max(g.width_mm || 0, g.height_mm || 0, Math.max(gx1 - gx0, gy1 - gy0) / pxPerMm);
                             const archSpanMm = Math.max(0.6, arch.mean_width_mm || 0, arch.mean_height_mm || 0);
-                            const sIso = Math.max(0.72, Math.min(1.85, instSpanMm / archSpanMm));
+                            // Fixed physical scale (Rule 2): zero arbitrary box-relative stretching!
+                            const sIso = 1.0;
                             cSt.forEach(stMm => {{
                                 const ptsPx = stMm.map(p => [gcy + p[0] * sIso * pxPerMm, gcx + p[1] * sIso * pxPerMm, Math.max(1.2, p[2] * pxPerMm)]);
                                 drawForgerStrokeRibbon(ctx, ptsPx, inkCol, isVoynich);

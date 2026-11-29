@@ -629,9 +629,9 @@ class ForgerWordEngine:
         word_strokes: List[Dict[str, Any]] = []
         residual = ink_field.copy()
 
-        # Physical stroke budget for entire word based on envelope width
+        # Adaptive physical stroke budget based on word width (allowing long words to retain all characters)
         word_w_mm = W * mm_per_px
-        max_word_strokes = max(2, min(8, int(round(1.25 * (word_w_mm / 1.35) + 1.2))))
+        max_word_strokes = max(3, int(round(1.65 * (word_w_mm / 1.10) + 1.5)))
 
         for reg_idx, reg_m in enumerate(work_regions):
             ys_r, xs_r = np.where(reg_m)
@@ -640,12 +640,7 @@ class ForgerWordEngine:
             sub_m = reg_m[ry0:ry1, rx0:rx1]
             reg_w_mm = (rx1 - rx0) * mm_per_px
             reg_h_mm = (ry1 - ry0) * mm_per_px
-            if reg_w_mm < 1.45:
-                budget = 2
-            elif reg_w_mm < 2.65:
-                budget = 3
-            else:
-                budget = 4 if reg_h_mm < 2.55 else 5
+            budget = max(2, min(6, int(round(reg_w_mm / 0.85) + 1)))
             sts = self.cal_tracker.extract_calligraphic_ductus(
                 sub_m, single_stroke_mode=False, max_strokes=budget, scale_calib=scale_calib
             )
@@ -667,7 +662,7 @@ class ForgerWordEngine:
                 explained_mass = float(np.sum(np.minimum(residual, pred_f)))
                 pred_mass = max(1e-4, float(np.sum(pred_f)))
                 if len(word_strokes) > 0:
-                    if (explained_mass / pred_mass) < 0.18 and explained_mass < 0.10 * (ppm ** 2):
+                    if (explained_mass / pred_mass) < 0.16 and explained_mass < 0.08 * (ppm ** 2):
                         continue
 
                 # Subtract explained ink from word residual!
@@ -694,6 +689,64 @@ class ForgerWordEngine:
                     "px_per_mm": ppm,
                 })
 
+        # --- CLOSED-LOOP RESIDUAL REFINEMENT PASS ---
+        # Inspect unexplained ink on support_mask and recover any missed letter strokes
+        min_u_px = max(6, int(round(0.12 * (ppm ** 2))))
+        for _refine_iter in range(2):
+            rendered_cov = np.zeros_like(support_mask, dtype=bool)
+            for wst in word_strokes:
+                for pt in wst.get("points", []):
+                    cv2.circle(rendered_cov.view(np.uint8), (int(round(pt[1])), int(round(pt[0]))), max(1, int(round(0.5 * pt[2]))), 1, -1)
+                pts_arr = wst.get("points", [])
+                for k in range(len(pts_arr) - 1):
+                    p1 = (int(round(pts_arr[k][1])), int(round(pts_arr[k][0])))
+                    p2 = (int(round(pts_arr[k+1][1])), int(round(pts_arr[k+1][0])))
+                    th = max(1, int(round(0.5 * (pts_arr[k][2] + pts_arr[k+1][2]))))
+                    cv2.line(rendered_cov.view(np.uint8), p1, p2, 1, th)
+
+            unexp_mask = support_mask & (~rendered_cov)
+            if int(np.sum(unexp_mask)) < min_u_px:
+                break
+            lbl_u, num_u = label(unexp_mask, structure=np.ones((3, 3), dtype=bool))
+            added_u = 0
+            for uid in range(1, num_u + 1):
+                um = (lbl_u == uid)
+                if int(np.sum(um)) < min_u_px:
+                    continue
+                ys_u, xs_u = np.where(um)
+                uy0, uy1 = int(ys_u.min()), int(ys_u.max()) + 1
+                ux0, ux1 = int(xs_u.min()), int(xs_u.max()) + 1
+                sub_u = um[uy0:uy1, ux0:ux1]
+                u_sts = self.cal_tracker.extract_calligraphic_ductus(
+                    sub_u, single_stroke_mode=False, max_strokes=2, scale_calib=scale_calib
+                )
+                for us in u_sts:
+                    uw_pts = [(p[0] + uy0, p[1] + ux0, p[2]) for p in us.get("points", [])]
+                    u_arc = CalligraphicVectorizer._polyline_arc_mm(uw_pts, mm_per_px)
+                    if len(uw_pts) >= 3 and u_arc >= 0.32:
+                        word_strokes.append({
+                            "stroke_id": f"fg_s{len(word_strokes):02d}",
+                            "order_index": len(word_strokes),
+                            "region_id": len(work_regions) + uid,
+                            "points": uw_pts,
+                            "length": float(len(uw_pts)),
+                            "length_mm": round(u_arc, 3),
+                            "start": (uw_pts[0][0], uw_pts[0][1]),
+                            "end": (uw_pts[-1][0], uw_pts[-1][1]),
+                            "nib_angle_deg": self.nib_angle_deg,
+                            "mean_width": round(float(np.mean([p[2] for p in uw_pts])), 2),
+                            "mean_width_mm": round(float(np.mean([p[2] for p in uw_pts])) * mm_per_px, 3),
+                            "is_impact": False,
+                            "is_dot": False,
+                            "is_diacritic": False,
+                            "is_loop": us.get("is_loop", False),
+                            "is_stem": us.get("is_stem", False),
+                            "px_per_mm": ppm,
+                        })
+                        added_u += 1
+            if added_u == 0:
+                break
+
         # Word-Level Collinear Chaining: Mend broken dry-ink pieces of same continuous stroke
         if len(word_strokes) > 1:
             chained: List[Dict[str, Any]] = []
@@ -716,8 +769,9 @@ class ForgerWordEngine:
                 chained.append(st)
             word_strokes = chained
 
-        # Cap total word strokes by global budget
+        # If strokes exceed the global budget, prune the strokes with least explained mass (NEVER truncate spatially!)
         if len(word_strokes) > max_word_strokes:
+            word_strokes.sort(key=lambda st: st.get("length_mm", 0.0) * st.get("mean_width_mm", 0.42), reverse=True)
             word_strokes = word_strokes[:max_word_strokes]
 
         # Order word strokes Left-to-Right (preserving stem-before-head order inside multi-stroke gallows)
