@@ -1,5 +1,5 @@
 """
-Unit tests for SpatialWordPartitioner, WordScribalEncoder, GenerativeTypewriterDecomposer,
+Unit tests for SpatialWordPartitioner, WordScribalEncoder, ForgerWordDecomposer,
 Physical Nib Impact Threshold, and Supralinear Diacritic Decoupling.
 """
 
@@ -7,8 +7,9 @@ import numpy as np
 from voynich_ductus.ingestion.spatial_partitioner import SpatialWordPartitioner
 from voynich_ductus.embeddings.word_decomposition import (
     WordScribalEncoder,
-    GenerativeTypewriterDecomposer,
+    ForgerWordDecomposer,
 )
+from voynich_ductus.ingestion.metric_scale import MetricScaleCalibration
 from voynich_ductus.vectorizer.calligraphic_tracker import CalligraphicVectorizer
 from voynich_ductus.ingestion.glyph_segmenter import GlyphSegmenter
 
@@ -66,21 +67,27 @@ def test_word_scribal_encoder_and_supralinear_diacritic_decoupling():
     assert base_g["diacritics"][0]["type"] == "DOT"
 
 
-def test_generative_typewriter_viterbi_decomposer():
-    """Verifies GenerativeTypewriterDecomposer sprite dictionary induction & Viterbi decoding."""
-    w1 = np.zeros((44, 120), dtype=bool)
-    rr, cc = np.ogrid[:44, :120]
-    o_ring = ((rr - 24) ** 2 + (cc - 18) ** 2 <= 9 ** 2) & (~((rr - 24) ** 2 + (cc - 18) ** 2 <= 4 ** 2))
+def test_forger_word_decomposer_causal_pursuit():
+    """Verifies ForgerWordDecomposer 1-pass Bézier pursuit and glyph composition on a 3-letter word."""
+    calib = MetricScaleCalibration(manuscript_type="voynich", custom_px_per_mm=10.0)
+    w1 = np.zeros((48, 120), dtype=bool)
+    rr, cc = np.ogrid[:48, :120]
+    # Letter 1: 'o' closed loop (~1.8 mm diameter)
+    o_ring = ((rr - 26) ** 2 + (cc - 18) ** 2 <= 9 ** 2) & (~((rr - 26) ** 2 + (cc - 18) ** 2 <= 4 ** 2))
     w1 |= o_ring
-    w1[16:33, 42:49] = True
-    w1[16:20, 49:53] = True
-    w1[29:33, 49:53] = True
-    w1[16:34, 55:60] = True
-    w1[6:35, 82:88] = True
+    # Letter 2: 'c'+'i' touching pair ('a')
+    w1[18:35, 44:49] = True
+    w1[18:22, 49:54] = True
+    w1[31:35, 49:54] = True
+    w1[18:36, 54:59] = True
+    # Letter 3: tall gallows stem ('t', h = 3.1 mm)
+    w1[5:36, 82:87] = True
+    w1[8:12, 74:95] = True
 
-    tw = GenerativeTypewriterDecomposer(is_serafini=False)
-    tw.fit_on_word_masks([w1, w1, w1, w1])
-    out = tw.decompose_word(w1)
+    forger = ForgerWordDecomposer(is_serafini=False)
+    out = forger.decompose_word(w1, scale_calib=calib)
     assert len(out) == 3
     for g in out:
-        assert g["segmentation_type"] == "GENERATIVE_TYPEWRITER"
+        assert g["segmentation_type"] == "FORGER_BEZIER_MDL"
+        assert len(g["strokes"]) >= 1
+        assert len(g["gesteme_sequence"]) >= 1

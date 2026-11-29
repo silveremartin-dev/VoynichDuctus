@@ -95,24 +95,23 @@ When interacting with or extending this codebase, all AI agents must adhere to t
   - `VectorExporter`: Exports standardized SVG (with kinematic color mapping and custom `data-order` attributes) and structured JSON.
 
 ### 3.3 `embeddings` & `word_decomposition`
-- **Goal**: Continuous numerical representation of strokes/glyphs and **closed-loop unsupervised word-to-glyph segmentation** (`GenerativeTypewriterDecomposer`), operating inside the shared bounded-hysteresis word mask + MST envelope (with interior loop holes protected and punched out via `evenodd` clipping) and coupled with Dual-Engine ductus vectorization.
-- **Converged Unified Word Decomposition Engine (`GenerativeTypewriterDecomposer`)**:
-  - Inspired by *The Learnable Typewriter* (`ysig/learnable-typewriter`), replaces earlier exploratory valley/PCA/consensus tabs (`A / B / C`, retained only in `word_decomposition.py` for unit-test backwards compatibility) with a single superior pipeline (`51.7%` exact match & `MAE = 0.581` on 575 HD Voynich words, 100% blind to EVA, vs `A: 41.6%`, `B: 35.3%`, `C: 45.6%`):
-    1. **Disjoint Candidate Cut Lattice (`_build_word_lattice`)**: Combines topological components, supralinear diacritic decoupling ($\le 0.55\text{ mm}$), EDT ink valleys, and 1D latent velocity peaks $\|dZ/dx\|$ with strict Euler loop protection.
-    2. **Stratified `24×24` Visual Sprite Dictionary (`fit_on_word_masks`)**: Induces unsupervised character templates per loop stratum (`0L`, `1L`, `2+L`) across the codex via Ward clustering.
-    3. **Viterbi Minimum Description Length (MDL) Decoding (`decompose_word`)**: Globally optimal dynamic programming segmentation balancing sprite reconstruction MSE, metric width priors, and open-prefix coalescence (`ch`, `cth`).
+- **Goal**: Continuous numerical representation of strokes/glyphs and **causal Word-Ductus-First ("Forger", `forger_bezier_mm_v6`) word reconstruction & decomposition** (`ForgerWordDecomposer` + `ForgerWordEngine` + `ForgerGlyphComposer`).
+- **Causal Forger Architecture (`ForgerWordEngine` + `ForgerGlyphComposer`)**:
+  1. **1-Pass Continuous Grayscale Bézier Pursuit (`ForgerWordEngine.reconstruct_word_strokes`)**: Reconstructs continuous word envelopes $I_{\text{ink}}(y, x) \in [0, 1]$ left-to-right with 40° beveled quill / cursive Bézier trajectories, subtracting rendered ink from the residual $R(y, x)$ (zero premature vertical pixel slicing, zero EVA priors).
+  2. **Elementary Gesteme Discovery (`M01..Mnn`)**: Induces ~12–18 canonical elementary scribal gestures via Ward + Kneedle-Fisher in physical millimeters.
+  3. **Occam's Razor Gallows Disentanglement & Spatial BPE/MDL Composition (`ForgerGlyphComposer`)**: Separates superposed benched gallows (`cth -> ch + t`, `ckh -> ch + k`), composes touching/co-occurring open strokes via PMI/MDL, and partitions contested crossing pixels strictly by stroke distance.
 - **Key Classes**:
-  - `GenerativeTypewriterDecomposer` (in `voynich_ductus.embeddings.word_decomposition`): Unsupervised sprite dictionary + Viterbi MDL word segmenter.
+  - `ForgerWordDecomposer` (in `voynich_ductus.embeddings.word_decomposition`) & `ForgerWordEngine` (in `voynich_ductus.vectorizer.forger_word_engine`).
   - `WordScribalEncoder`: Deterministic 1D reading-axis trajectory encoder $Z(x) \in \mathbb{R}^{32}$.
   - `GeometricFeatureExtractor`: 16-D invariant descriptors (bounded closed-loop tortuosity, aspect ratio, entry/exit tangents, full-360° 5-bin length-weighted orientation histograms).
   - `StrokeLatentProjector`: Normalization and dimensionality reduction (PCA / VAE).
   - `DINOv2EmbeddingEngine`: Meta DINOv2 self-supervised 768-D visual features (with persistent SHA-1 patch cache `dinov2_patch_cache.pkl`) projected via 16-D PCA and combined with physical logarithmic scale invariants ($\log h, \log w, \log \text{area}$).
 
 ### 3.4 `clustering`
-- **Goal**: Parameter-free Unsupervised Emergent Alphabet induction (`GlyphCatalogue(target_alphabet_size=None)`) and tokenization driven jointly by kinematic ductus descriptors and 16-D PCA DINOv2 visual embeddings.
-- **Strict Invariance & Natural Emergence Rules**:
-  - **Topological Loop Disjointness**: `0L` (loopless), `1L` (single loop), and `2+L` (multiloop) glyphs never collide into the same canonical archetype.
-  - **Physical Scale Stratification**: Glyphs are strictly partitioned by physical scale bands (`TINY`, `CORE`, `TALL`, `WIDE`) so specks/diacritics cannot mix with letters, nor minims with tall gallows.
+- **Goal**: Parameter-free Unsupervised Emergent Alphabet induction (`GlyphCatalogue(target_alphabet_size=None)`) and Two-Tier Gesteme/Glyph tokenization (`Mxx -> Gxx`).
+- **Continuous Bézier Emergence & Generative Forger Gate**:
+  - **Continuous Bézier Winding (Zero Rigid `0L/1L` Pixel-Hole Walls)**: Uses continuous signed winding, curvature turning, soft loop closure, and a `10x10` fixed-mm rendered Bézier canvas (stratified only by physical scale regime `TINY / CORE / TALL / WIDE`), so a $345^\circ$ slightly-open `'o'` merges naturally with a $360^\circ$ closed `'o'`.
+  - **Generative Substitutability Gate (`_apply_generative_forger_gate`)**: Splits impure compromise clusters (`>= 22%` members with rendered Bézier `IoU < 0.44`) and merges near-duplicate medoids (`IoU >= 0.72` at matching `mm` scale), exporting `canonical_strokes_mm` per `Gxx` for **Full-Page Canonical `Gxx` Retro-Writing** in `grand_glyph_explorer.html`.
   - **Parameter-Free Kneedle-Fisher Emergence (`_discover_emergent_clusters`)**: Within each topological stratum, builds exact Ward dendrograms, expands a global priority frontier ordered by the Fisher modal separation-to-dispersion ratio $\rho = \|\mu_L - \mu_R\|_2 / \sigma_{\text{within}}$, and selects the emergent alphabet size $K^*$ at the Kneedle maximum-curvature rate-distortion elbow (zero hardcoded `28` or `45` targets).
   - **Post-Scaled Joint Kinematic & DINOv2 Feature Space (`GlyphCatalogue.extract_glyph_features`)**: Combines kinematic ductus descriptors, metric scale (mm), and $L_2$-normalized **16-D PCA projection of 768-D DINOv2 embeddings**, applying subspace weights **after** `StandardScaler` so coarse 8x8 ink grid pixels cannot overwhelm geometry.
   - **Live Counts & Multi-Folio Sampling (`max_samples=36`)**: Archetype counts reflect real observed occurrences across the active processed pages (zero extrapolated corpus totals). Up to **36 conformant instances sorted by ascending Euclidean distance to cluster medoid** (interleaved round-robin across processed folios) are embedded per archetype.

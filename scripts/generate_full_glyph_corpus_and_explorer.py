@@ -54,6 +54,7 @@ def clean_page_data_for_json(pages_data: List[Dict[str, Any]], subfolder: str = 
                 "word_png_rel": w.get("word_png_rel", ""),
                 "eva_text": w.get("eva_text", ""),
                 "eva_glyphs": w.get("eva_glyphs", []),
+                "gesteme_sequence": w.get("gesteme_sequence", []),
             })
         def clean_glyph_item(g: Dict[str, Any]) -> Dict[str, Any]:
             return {
@@ -69,16 +70,27 @@ def clean_page_data_for_json(pages_data: List[Dict[str, Any]], subfolder: str = 
                 "loop_count": int(g.get("loop_count", 0)),
                 "height": int(g.get("height", 0)),
                 "width": int(g.get("width", 0)),
+                "height_mm": float(g.get("height_mm", 0.0)),
+                "width_mm": float(g.get("width_mm", 0.0)),
                 "area": int(g.get("area", 0)),
                 "fill_factor": float(g.get("fill_factor", 0.25)),
                 "stroke_count": int(g.get("stroke_count", len(g.get("strokes", [])))),
+                "strokes": [
+                    {
+                        "points": [[round(float(pt[0]), 1), round(float(pt[1]), 1), round(float(pt[2]), 1)] for pt in s.get("points", [])],
+                        "is_impact": bool(s.get("is_impact", False)),
+                    }
+                    for s in g.get("strokes", [])
+                ],
                 "png_rel": g.get("png_rel", ""),
                 "svg_rel": g.get("svg_rel", ""),
                 "svg_content": g.get("svg_content", g.get("ductus_svg", "")),
                 "euler_stroke_count": int(g.get("euler_stroke_count", len(g.get("euler_strokes", [])))),
                 "euler_svg_content": g.get("euler_svg_content", ""),
                 "canonical_type": g.get("canonical_type", ""),
-                "segmentation_mode": g.get("segmentation_mode", "generative_typewriter_viterbi"),
+                "segmentation_mode": g.get("segmentation_mode", "forger_bezier_mdl"),
+                "gesteme_sequence": g.get("gesteme_sequence", []),
+                "composition_rule": g.get("composition_rule", ""),
                 "eva_char": g.get("eva_char", "")
             }
 
@@ -1121,8 +1133,12 @@ def generate_explorer_html(
             <div class="panel panel-canvas">
                 <div style="display:flex; justify-content:space-between; align-items:center; padding:3px 6px; border-bottom:1px solid var(--border); margin-bottom:3px; gap:6px; flex-wrap:wrap; flex-shrink:0;">
                     <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                        <span style="font-size:0.82rem; font-weight:bold; color:var(--accent);" title="Folio Canvas — High-resolution visualization and parchment inspection">Folio Canvas</span>
-                        <select id="canvas-filter-select" class="select-filter" onchange="setCanvasFilter(this.value)" style="font-size:0.68rem; padding:2px 5px;" title="Parchment image render mode">
+                        <div class="nav-tabs" style="background:#0b1329; border:1px solid #334155; padding:2px; border-radius:6px; margin:0; display:flex; gap:2px;" title="Switch Full-Page Forger Reconstruction Mode (Shortcuts: 1, 2, 3)">
+                            <button id="btn-cmode-scan" class="tab-btn active" onclick="setCanvasRenderMode('scan')" style="padding:2px 7px; font-size:0.68rem;" title="1. Original Manuscript Scan (Key 1)">📷 1. Scan</button>
+                            <button id="btn-cmode-free" class="tab-btn" onclick="setCanvasRenderMode('forger_free')" style="padding:2px 7px; font-size:0.68rem;" title="2. Full-Page Forger 1-Pass Free Bézier Reconstruction on Virtual Parchment (Key 2)">🖋️ 2. Forger Bézier</button>
+                            <button id="btn-cmode-canon" class="tab-btn" onclick="setCanvasRenderMode('forger_canonical')" style="padding:2px 7px; font-size:0.68rem;" title="3. Full-Page Retro-Writing using ONLY Canonical Archetype Medoids Gxx (Key 3)">🏛️ 3. Canonical Gxx</button>
+                        </div>
+                        <select id="canvas-filter-select" class="select-filter" onchange="setCanvasFilter(this.value)" style="font-size:0.68rem; padding:2px 5px;" title="Parchment image render mode (Scan mode)">
                             <option value="crisp" title="Contrast-enhanced iron gall ink filter">✨ Ink Boost</option>
                             <option value="sharp" title="High-pass sharpness filter">🔥 High-Pass</option>
                             <option value="pure" title="Pure binarized ink threshold">📜 Pure Ink</option>
@@ -1195,10 +1211,14 @@ def generate_explorer_html(
         <div id="view-catalogue" style="display: none;">
             <div style="margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
                 <div>
-                    <h2 id="catalogue-title" style="font-size:1.25rem; color:var(--accent);">Canonical Alphabet Archetypes &amp; Emergent Graphical Symbols</h2>
+                    <h2 id="catalogue-title" style="font-size:1.25rem; color:var(--accent);">Canonical Alphabet Archetypes (Gxx) &amp; Elementary Gestemes (Mxx)</h2>
                     <p id="catalogue-subtitle" style="color:var(--text-muted); font-size:0.82rem; margin-top:2px;">
-                        4-way side-by-side prototype comparison (<strong>Scan | Quill Ductus 40° | Euler-Bernoulli | Canonical Font / Symbol</strong>). Counts reflect real observed instances across processed pages; up to 36 conformant samples sorted by ascending Euclidean distance to cluster medoid (interleaved across processed folios) are shown per card.
+                        Two-tier causal Forger dictionary: Elementary Scribal Gestemes (<code>M01..Mnn</code>) composed via MDL &amp; Occam's Razor into Emergent Canonical Glyph Archetypes (<code>G01..Gnn</code>).
                     </p>
+                </div>
+                <div class="nav-tabs" style="background:#0b1329; border:1px solid #334155; padding:3px; border-radius:8px; display:flex; gap:4px;">
+                    <button id="btn-cat-glyphs" class="tab-btn active" onclick="setCatalogueTier('glyphs')" style="padding:5px 12px; font-size:0.78rem; font-weight:bold;">🏛️ Glyph Archetypes (Gxx)</button>
+                    <button id="btn-cat-gestemes" class="tab-btn" onclick="setCatalogueTier('gestemes')" style="padding:5px 12px; font-size:0.78rem; font-weight:bold;">✒️ Elementary Gestemes (Mxx)</button>
                 </div>
             </div>
             <div class="catalogue-grid" id="catalogue-grid"></div>
@@ -1402,16 +1422,16 @@ def generate_explorer_html(
                             </thead>
                             <tbody>
                                 <tr>
-                                    <td><strong style="color:#38bdf8;">1. Metric Candidate Cut Lattice</strong></td>
-                                    <td><code>GenerativeTypewriterDecomposer._build_word_lattice</code></td>
-                                    <td>Constructs a strictly disjoint 2D ink lattice from topological components, supralinear diacritic decoupling (&le; 0.55 mm), EDT ink valleys, and 1D latent velocity peaks <code>||dZ/dx||</code>.</td>
-                                    <td>Zero Euler closed-loop slicing; 100% of word ink area is assigned with zero overlap.</td>
+                                    <td><strong style="color:#38bdf8;">1. Continuous Grayscale Bézier Pursuit</strong></td>
+                                    <td><code>ForgerWordEngine.reconstruct_word_strokes</code></td>
+                                    <td>Reconstructs the continuous grayscale word envelope <code>I_ink(y, x)</code> left-to-right in 1 pass with a 40° beveled quill / cursive nib, subtracting each stroke's ink footprint from residual <code>R(y, x)</code>.</td>
+                                    <td>Zero premature vertical pixel slicing and zero ghost re-tracing over existing ink.</td>
                                 </tr>
                                 <tr>
-                                    <td><strong style="color:#c084fc;">2. Unsupervised Sprite Dictionary &amp; Viterbi MDL</strong></td>
-                                    <td><code>GenerativeTypewriterDecomposer</code></td>
-                                    <td>Induces a scale-normalized visual sprite dictionary per topological loop stratum (<code>0L / 1L / 2+L</code>) via Ward clustering, then solves Viterbi dynamic programming balancing template reconstruction MSE, physical millimeter width priors, and open-prefix coalescence (e.g. <code>ch</code>, <code>cth</code>).</td>
-                                    <td>Resolves multi-stroke compound gallows and cursive ligatures globally without human labels.</td>
+                                    <td><strong style="color:#c084fc;">2. Gestemes (Mxx), Occam Disentanglement &amp; Forger Gate (Gxx)</strong></td>
+                                    <td><code>ForgerGlyphComposer</code> &amp; <code>GlyphCatalogue</code></td>
+                                    <td>Discovers elementary Gestemes (<code>M01..Mnn</code>), disentangles superposed benched gallows (<code>cth &rarr; ch + t</code>), composes strokes via spatial BPE/MDL, and clusters glyphs via Continuous Bézier Winding + Generative Substitutability Gate.</td>
+                                    <td>Eliminates <code>0L/1L</code> duplicate archetypes while enabling 100%-coverage Canonical Gxx folio retro-writing.</td>
                                 </tr>
                                 <tr>
                                     <td><strong style="color:#10b981;">3. Cusp- &amp; Loop-Preserving Calligraphic Bézier Fit</strong></td>
@@ -2428,12 +2448,27 @@ def generate_explorer_html(
         }}
 
         let currentCanvasFilter = 'crisp';
+        let canvasRenderMode = 'scan'; // 'scan' | 'forger_free' | 'forger_canonical'
         const canvasFilterPresets = {{
             crisp: 'contrast(145%) brightness(102%) saturate(90%)',
             sharp: 'contrast(180%) brightness(108%) saturate(75%) drop-shadow(0 0 1px rgba(0,0,0,0.6))',
             pure: 'grayscale(100%) contrast(240%) brightness(92%)',
             raw: 'none'
         }};
+
+        function setCanvasRenderMode(mode) {{
+            canvasRenderMode = mode;
+            const bScan = document.getElementById('btn-cmode-scan');
+            const bFree = document.getElementById('btn-cmode-free');
+            const bCanon = document.getElementById('btn-cmode-canon');
+            if (bScan) bScan.classList.toggle('active', mode === 'scan');
+            if (bFree) bFree.classList.toggle('active', mode === 'forger_free');
+            if (bCanon) bCanon.classList.toggle('active', mode === 'forger_canonical');
+            const fSel = document.getElementById('canvas-filter-select');
+            if (fSel) fSel.style.opacity = (mode === 'scan') ? '1.0' : '0.42';
+            drawCanvasOverlay();
+            applyCanvasTransform();
+        }}
 
         function setCanvasFilter(mode) {{
             currentCanvasFilter = mode;
@@ -2446,7 +2481,7 @@ def generate_explorer_html(
             if (!isFinite(panY)) panY = 0;
             const canvas = document.getElementById('page-canvas');
             canvas.style.transform = `translate(${{panX}}px, ${{panY}}px) scale(${{zoomScale}})`;
-            canvas.style.filter = canvasFilterPresets[currentCanvasFilter] || 'none';
+            canvas.style.filter = (canvasRenderMode === 'scan') ? (canvasFilterPresets[currentCanvasFilter] || 'none') : 'none';
             document.getElementById('zoom-text').innerText = `${{Math.round(zoomScale * 100)}}%`;
             updateMinimapViewport();
         }}
@@ -2498,6 +2533,9 @@ def generate_explorer_html(
 
         window.addEventListener('keydown', (e) => {{
             if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+            if (e.key === '1') setCanvasRenderMode('scan');
+            if (e.key === '2') setCanvasRenderMode('forger_free');
+            if (e.key === '3') setCanvasRenderMode('forger_canonical');
             if (e.key === 'l' || e.key === 'L') toggleLayer('lines');
             if (e.key === 'b' || e.key === 'B') toggleLayer('voynich_boxes');
             if (e.key === 'w' || e.key === 'W') toggleLayer('words');
@@ -2513,6 +2551,66 @@ def generate_explorer_html(
             }}
         }});
 
+        function drawForgerStrokeRibbon(ctx, ptsYxw, inkColor, isVoynich) {{
+            if (!ptsYxw || ptsYxw.length === 0) return;
+            ctx.fillStyle = inkColor;
+            ctx.strokeStyle = inkColor;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            if (ptsYxw.length === 1) {{
+                const [py, px, pw] = ptsYxw[0];
+                ctx.beginPath();
+                ctx.arc(px, py, Math.max(1.1, (pw || 3.0) * 0.48), 0, Math.PI * 2);
+                ctx.fill();
+                return;
+            }}
+            const nibRad = 40.0 * Math.PI / 180.0;
+            const leftPts = [];
+            const rightPts = [];
+            for (let k = 0; k < ptsYxw.length; k++) {{
+                const [y, x, rawW] = ptsYxw[k];
+                const kPrev = Math.max(0, k - 1);
+                const kNext = Math.min(ptsYxw.length - 1, k + 1);
+                const dy = ptsYxw[kNext][0] - ptsYxw[kPrev][0];
+                const dx = ptsYxw[kNext][1] - ptsYxw[kPrev][1];
+                const seg = Math.hypot(dy, dx);
+                let nx = 0, ny = 1, wEff = Math.max(1.1, rawW || 3.0);
+                if (seg > 1e-3) {{
+                    nx = -dy / seg;
+                    ny = dx / seg;
+                    if (isVoynich) {{
+                        const theta = Math.atan2(-dy, dx);
+                        const bevel = Math.max(0.42, Math.abs(Math.sin(theta - nibRad)));
+                        wEff = Math.max(1.15, wEff * (0.38 + 0.62 * bevel));
+                    }}
+                }}
+                const hw = 0.48 * wEff;
+                leftPts.push([x + nx * hw, y + ny * hw]);
+                rightPts.push([x - nx * hw, y - ny * hw]);
+            }}
+            ctx.beginPath();
+            ctx.moveTo(leftPts[0][0], leftPts[0][1]);
+            for (let k = 1; k < leftPts.length; k++) ctx.lineTo(leftPts[k][0], leftPts[k][1]);
+            for (let k = rightPts.length - 1; k >= 0; k--) ctx.lineTo(rightPts[k][0], rightPts[k][1]);
+            ctx.closePath();
+            ctx.fill();
+        }}
+
+        function drawVirtualParchmentBackground(ctx, W, H, isVoynich) {{
+            const grad = ctx.createRadialGradient(W * 0.5, H * 0.48, Math.min(W, H) * 0.15, W * 0.5, H * 0.5, Math.max(W, H) * 0.72);
+            if (isVoynich) {{
+                grad.addColorStop(0, '#efe5cf');
+                grad.addColorStop(0.75, '#e3d4b6');
+                grad.addColorStop(1, '#cfbda0');
+            }} else {{
+                grad.addColorStop(0, '#faf7ee');
+                grad.addColorStop(0.8, '#f2ede0');
+                grad.addColorStop(1, '#e6dfd0');
+            }}
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, W, H);
+        }}
+
         function drawCanvasOverlay() {{
             const canvas = document.getElementById('page-canvas');
             const page = data[currentMs].pages[currentPageIdx];
@@ -2521,11 +2619,85 @@ def generate_explorer_html(
             canvas.width = pageImageObj.naturalWidth;
             canvas.height = pageImageObj.naturalHeight;
             const ctx = canvas.getContext('2d');
-            ctx.drawImage(pageImageObj, 0, 0);
-
-            // Responsive scale factors matching coordinate space to canvas resolution
             const scaleX = (page && page.image_width && page.image_width > 0) ? (canvas.width / page.image_width) : 1.0;
             const scaleY = (page && page.image_height && page.image_height > 0) ? (canvas.height / page.image_height) : 1.0;
+
+            if (canvasRenderMode === 'scan') {{
+                ctx.drawImage(pageImageObj, 0, 0);
+            }} else {{
+                const isVoynich = (currentMs === 'voynich');
+                drawVirtualParchmentBackground(ctx, canvas.width, canvas.height, isVoynich);
+                const folioHmm = isVoynich ? 225.0 : 350.0;
+                const pxPerMm = canvas.height / folioHmm;
+                const inkCol = isVoynich ? '#322114' : '#18181e';
+                const allG = getPageGlyphs(page);
+                const activeCatList = getActiveAlphabetList(data[currentMs].catalogue) || [];
+                const archMap = {{}};
+                activeCatList.forEach(a => {{ archMap[a.type_id] = a; }});
+                const hasIso = Boolean(selectedWord || selectedGlyph || (archetypeFilterVal && archetypeFilterVal !== 'ALL'));
+
+                allG.forEach(g => {{
+                    if (!g.bbox || g.bbox.length < 4) return;
+                    const [gy0, gx0, gy1, gx1] = g.bbox;
+                    let isHighlighted = true;
+                    if (hasIso) {{
+                        if (archetypeFilterVal && archetypeFilterVal !== 'ALL') isHighlighted = (g.canonical_type === archetypeFilterVal);
+                        else if (selectedGlyph) isHighlighted = (g.glyph_id === selectedGlyph.glyph_id);
+                        else if (selectedWord) isHighlighted = (g.word_id === selectedWord.word_id);
+                    }}
+                    ctx.save();
+                    ctx.globalAlpha = (!hasIso || isHighlighted) ? 0.94 : 0.18;
+                    const drawCol = (hasIso && isHighlighted && selectedGlyph && g.glyph_id === selectedGlyph.glyph_id) ? '#9a3412' : inkCol;
+
+                    if (canvasRenderMode === 'forger_canonical') {{
+                        const arch = archMap[g.canonical_type];
+                        const cStrokes = (arch && Array.isArray(arch.canonical_strokes_mm) && arch.canonical_strokes_mm.length > 0) ? arch.canonical_strokes_mm : null;
+                        if (cStrokes) {{
+                            const gcy = 0.5 * (gy0 + gy1) * scaleY;
+                            const gcx = 0.5 * (gx0 + gx1) * scaleX;
+                            const instSpanMm = Math.max(g.width_mm || 0, g.height_mm || 0, (Math.max(gx1 - gx0, gy1 - gy0) * scaleY) / pxPerMm);
+                            const archSpanMm = Math.max(0.6, arch.mean_width_mm || 0, arch.mean_height_mm || 0);
+                            const sIso = Math.max(0.72, Math.min(1.85, instSpanMm / archSpanMm));
+                            cStrokes.forEach(stMm => {{
+                                const ptsPx = stMm.map(p => [gcy + p[0] * sIso * pxPerMm, gcx + p[1] * sIso * pxPerMm, Math.max(1.2, p[2] * pxPerMm)]);
+                                drawForgerStrokeRibbon(ctx, ptsPx, drawCol, isVoynich);
+                            }});
+                        }} else if (Array.isArray(g.strokes)) {{
+                            g.strokes.forEach(st => {{
+                                const ptsPx = (st.points || []).map(p => [(gy0 + p[0]) * scaleY, (gx0 + p[1]) * scaleX, (p[2] || 2.5) * 0.5 * (scaleX + scaleY)]);
+                                drawForgerStrokeRibbon(ctx, ptsPx, drawCol, isVoynich);
+                            }});
+                        }}
+                    }} else {{
+                        (g.strokes || []).forEach(st => {{
+                            const ptsPx = (st.points || []).map(p => [(gy0 + p[0]) * scaleY, (gx0 + p[1]) * scaleX, (p[2] || 2.5) * 0.5 * (scaleX + scaleY)]);
+                            drawForgerStrokeRibbon(ctx, ptsPx, drawCol, isVoynich);
+                        }});
+                    }}
+                    ctx.restore();
+                }});
+
+                // Watermark mode badge in top-left of virtual parchment
+                ctx.save();
+                ctx.font = `bold ${{Math.max(18, Math.round(canvas.width * 0.013))}}px sans-serif`;
+                ctx.fillStyle = isVoynich ? 'rgba(82, 53, 30, 0.68)' : 'rgba(40, 40, 52, 0.65)';
+                const modeTitle = canvasRenderMode === 'forger_canonical'
+                    ? `🏛️ CANONICAL ARCHETYPE REWRITE (G01..G${{String(activeCatList.length).padStart(2, '0')}} Medoids Only) — ${{page.page_id}}`
+                    : `🖋️ FORGER 1-PASS FREE BÉZIER RECONSTRUCTION — ${{page.page_id}}`;
+                ctx.fillText(modeTitle, Math.round(canvas.width * 0.025), Math.round(canvas.height * 0.026));
+                ctx.restore();
+                // On virtual parchment modes, highlight isolated word/glyph cleanly without covering calligraphy in box overlays
+                if (selectedWord && selectedWord.bbox) {{
+                    const [wy0, wx0, wy1, wx1] = selectedWord.bbox;
+                    ctx.save();
+                    ctx.strokeStyle = '#b45309';
+                    ctx.lineWidth = Math.max(2.0, 2.8 / Math.sqrt(zoomScale || 1.0));
+                    ctx.setLineDash([6, 4]);
+                    ctx.strokeRect((wx0 - 4) * scaleX, (wy0 - 4) * scaleY, (wx1 - wx0 + 8) * scaleX, (wy1 - wy0 + 8) * scaleY);
+                    ctx.restore();
+                }}
+                return;
+            }}
 
             const currentZoom = (typeof zoomScale !== 'undefined' && zoomScale > 0) ? zoomScale : 1.0;
             const lineThickness = Math.max(2.6, 3.4 / Math.sqrt(currentZoom));
@@ -3519,29 +3691,34 @@ def generate_explorer_html(
                 `;
             }}
 
+            const wordGestemes = (Array.isArray(word.gesteme_sequence) && word.gesteme_sequence.length > 0)
+                ? word.gesteme_sequence
+                : childGlyphs.flatMap(cg => cg.gesteme_sequence || []);
+            const gestemeSeqStr = wordGestemes.length > 0 ? wordGestemes.join(' · ') : '—';
+
             const wordHystPreviewHtml = `
                 <div style="background:#050914; border:1px solid #1e293b; border-radius:6px; padding:7px 8px; margin-bottom:8px;">
                     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px;">
                         <span style="font-size:0.63rem; color:#fbbf24; font-weight:bold; text-transform:uppercase; letter-spacing:0.03em;">
-                            🔬 Word Binarization &amp; Envelope
+                            🖋️ 3-Way Forger Word Reconstruction
                         </span>
-                        <span style="font-size:0.55rem; color:var(--text-muted);">Natural grayscale backend</span>
+                        <span style="font-size:0.55rem; color:#38bdf8; font-family:monospace;">Gestemes: ${{gestemeSeqStr}}</span>
                     </div>
-                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
+                    <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:5px;">
                         <div style="background:#000; border:1px solid #334155; border-radius:4px; padding:4px; text-align:center;">
-                            <div style="font-size:0.54rem; color:#94a3b8; margin-bottom:3px; font-weight:bold;">ORIGINAL SCAN CROP</div>
-                            ${{wordCropSrc ? `<img src="${{wordCropSrc}}" style="max-height:74px; max-width:100%; object-fit:contain; border-radius:3px;">` : `<div style="height:56px; display:flex; align-items:center; justify-content:center; font-size:0.62rem; color:var(--text-muted);">Loading crop...</div>`}}
+                            <div style="font-size:0.50rem; color:#94a3b8; margin-bottom:3px; font-weight:bold;">1. ORIGINAL SCAN</div>
+                            ${{wordCropSrc ? `<img src="${{wordCropSrc}}" style="max-height:66px; max-width:100%; object-fit:contain; border-radius:3px;">` : `<div style="height:52px; display:flex; align-items:center; justify-content:center; font-size:0.60rem; color:var(--text-muted);">Scan</div>`}}
                         </div>
-                        <div style="background:#000; border:1px solid #f59e0b; border-radius:4px; padding:4px; text-align:center;">
-                            <div style="font-size:0.54rem; color:#fbbf24; margin-bottom:3px; font-weight:bold;">BOUNDED HYSTERESIS + ENVELOPE</div>
-                            <canvas id="word-hyst-canvas" style="max-height:74px; max-width:100%; image-rendering:pixelated; border-radius:3px;"></canvas>
+                        <div style="background:#1c1610; border:1px solid #38bdf8; border-radius:4px; padding:4px; text-align:center;">
+                            <div style="font-size:0.50rem; color:#38bdf8; margin-bottom:3px; font-weight:bold;">2. FREE BÉZIER</div>
+                            <canvas id="word-forger-free-canvas" style="max-height:66px; max-width:100%; border-radius:3px;"></canvas>
+                        </div>
+                        <div style="background:#1c1610; border:1px solid #10b981; border-radius:4px; padding:4px; text-align:center;">
+                            <div style="font-size:0.50rem; color:#34d399; margin-bottom:3px; font-weight:bold;">3. CANONICAL GXX</div>
+                            <canvas id="word-forger-canon-canvas" style="max-height:66px; max-width:100%; border-radius:3px;"></canvas>
                         </div>
                     </div>
-                    <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:5px; font-size:0.56rem; color:var(--text-muted); justify-content:center;">
-                        <span><strong style="color:#38bdf8;">■ Cyan:</strong> Core Sauvola</span>
-                        <span><strong style="color:#fbbf24;">■ Gold:</strong> 0.45 mm 8-Conn. Tail</span>
-                        <span><strong style="color:#fde047;">┅ Dashed:</strong> MST Polygon Envelope</span>
-                    </div>
+                    <canvas id="word-hyst-canvas" style="display:none;"></canvas>
                 </div>
             `;
 
@@ -3677,7 +3854,59 @@ def generate_explorer_html(
                     </div>
                 </div>
             `;
-            requestAnimationFrame(() => renderWordHysteresisPreview(word, page));
+            requestAnimationFrame(() => {{
+                renderWordForgerCanvases(word, childGlyphs, page);
+            }});
+        }}
+
+        function renderWordForgerCanvases(word, childGlyphs, page) {{
+            const cvsFree = document.getElementById('word-forger-free-canvas');
+            const cvsCanon = document.getElementById('word-forger-canon-canvas');
+            if (!cvsFree || !cvsCanon || !word || !word.bbox) return;
+            const pad = 8;
+            const [wy0, wx0, wy1, wx1] = word.bbox;
+            const W = Math.max(24, (wx1 - wx0) + pad * 2);
+            const H = Math.max(20, (wy1 - wy0) + pad * 2);
+            const ox = wx0 - pad;
+            const oy = wy0 - pad;
+            const isVoynich = (currentMs === 'voynich');
+            const folioHmm = isVoynich ? 225.0 : 350.0;
+            const pxPerMm = (page && page.image_height ? page.image_height : 3000) / folioHmm;
+            const inkCol = isVoynich ? '#2e1d10' : '#18181e';
+            const activeCatList = getActiveAlphabetList(data[currentMs].catalogue) || [];
+            const archMap = {{}};
+            activeCatList.forEach(a => {{ archMap[a.type_id] = a; }});
+
+            [cvsFree, cvsCanon].forEach((cEl, modeIdx) => {{
+                cEl.width = W;
+                cEl.height = H;
+                const ctx = cEl.getContext('2d');
+                drawVirtualParchmentBackground(ctx, W, H, isVoynich);
+                (childGlyphs || []).forEach(g => {{
+                    if (!g.bbox) return;
+                    const [gy0, gx0, gy1, gx1] = g.bbox;
+                    if (modeIdx === 1) {{
+                        const arch = archMap[g.canonical_type];
+                        const cSt = (arch && Array.isArray(arch.canonical_strokes_mm) && arch.canonical_strokes_mm.length > 0) ? arch.canonical_strokes_mm : null;
+                        if (cSt) {{
+                            const gcy = 0.5 * (gy0 + gy1) - oy;
+                            const gcx = 0.5 * (gx0 + gx1) - ox;
+                            const instSpanMm = Math.max(g.width_mm || 0, g.height_mm || 0, Math.max(gx1 - gx0, gy1 - gy0) / pxPerMm);
+                            const archSpanMm = Math.max(0.6, arch.mean_width_mm || 0, arch.mean_height_mm || 0);
+                            const sIso = Math.max(0.72, Math.min(1.85, instSpanMm / archSpanMm));
+                            cSt.forEach(stMm => {{
+                                const ptsPx = stMm.map(p => [gcy + p[0] * sIso * pxPerMm, gcx + p[1] * sIso * pxPerMm, Math.max(1.2, p[2] * pxPerMm)]);
+                                drawForgerStrokeRibbon(ctx, ptsPx, inkCol, isVoynich);
+                            }});
+                            return;
+                        }}
+                    }}
+                    (g.strokes || []).forEach(st => {{
+                        const ptsPx = (st.points || []).map(p => [(gy0 - oy) + p[0], (gx0 - ox) + p[1], p[2] || 2.5]);
+                        drawForgerStrokeRibbon(ctx, ptsPx, inkCol, isVoynich);
+                    }});
+                }});
+            }});
         }}
 
         function renderWordHysteresisPreview(word, page) {{
@@ -4103,7 +4332,7 @@ def generate_explorer_html(
                 <div class="meta-list">
                     <div><strong>Glyph:</strong> ${{selectedGlyph.glyph_id}}</div>
                     <div><strong>Archetype Class:</strong> <span style="color:var(--accent); font-weight:bold;">${{selectedGlyph.canonical_type || 'G??'}}</span> (Quill Bézier Fit: ${{selectedGlyph.stroke_count || 1}} stroke(s) vs Euler-Bernoulli: ${{eulerStrokeCnt}})</div>
-                    <div><strong>Topology &amp; Segmentation:</strong> <span style="color:#38bdf8; font-weight:600;">🔒 ${{selectedGlyph.loop_count ?? 0}} loop(s)</span> · <span style="color:#10b981;">Typewriter Viterbi MDL</span></div>
+                    <div><strong>Gesteme Recipe &amp; Rule:</strong> <span style="color:#38bdf8; font-family:monospace; font-weight:bold;">${{(selectedGlyph.gesteme_sequence && selectedGlyph.gesteme_sequence.length > 0) ? selectedGlyph.gesteme_sequence.join(' + ') : 'M01'}}</span> · <span style="color:#10b981;">Forger Bézier MDL (${{selectedGlyph.composition_rule || 'forger_mdl'}})</span></div>
                 </div>
 
                 <button class="btn-variations" onclick="openArchetypeVariations('${{selectedGlyph.canonical_type}}')" style="width:100%; margin-top:6px;">
@@ -4113,16 +4342,61 @@ def generate_explorer_html(
             `;
         }}
 
+        let currentCatalogueTier = 'glyphs'; // 'glyphs' | 'gestemes'
+
+        function setCatalogueTier(tier) {{
+            currentCatalogueTier = tier;
+            const bG = document.getElementById('btn-cat-glyphs');
+            const bM = document.getElementById('btn-cat-gestemes');
+            if (bG) bG.classList.toggle('active', tier === 'glyphs');
+            if (bM) bM.classList.toggle('active', tier === 'gestemes');
+            renderCatalogueTab();
+        }}
+
         function renderCatalogueTab() {{
             const cat = data[currentMs].catalogue;
             const activeBundle = getActiveCatalogueBundle(cat);
             const archList = activeBundle.alphabet || [];
+            const gestCat = cat.gesteme_catalogue || {{}};
+            const gestList = gestCat.gestemes || [];
             const grid = document.getElementById('catalogue-grid');
             const subEl = document.getElementById('catalogue-subtitle');
+
+            if (currentCatalogueTier === 'gestemes') {{
+                if (subEl) {{
+                    const totElem = gestCat.total_elementary_strokes || 0;
+                    subEl.innerHTML = `<strong style="color:#38bdf8;">${{gestList.length}} Elementary Gestemes (M01..M${{String(gestList.length).padStart(2, '0')}})</strong> discovered across <strong>${{Number(totElem).toLocaleString()}}</strong> 1-pass Forger strokes/sub-arcs (Ward + Kneedle-Fisher in physical millimeters). These atomic scribal gestures combine via spatial BPE/MDL &amp; Occam's Razor to form the ${{archList.length}} Canonical Glyph Archetypes.`;
+                }}
+                if (gestList.length === 0) {{
+                    grid.innerHTML = `<div style="color:var(--text-muted); padding:24px;">No elementary gesteme catalogue found.</div>`;
+                    return;
+                }}
+                grid.innerHTML = gestList.map(m => `
+                    <div class="catalogue-card" style="cursor:default;">
+                        <div class="catalogue-header">
+                            <h3>Gesteme ${{m.gesteme_id}}</h3>
+                            <span class="badge-freq">${{Number(m.count || 0).toLocaleString()}} strokes (${{m.frequency_pct}}%)</span>
+                        </div>
+                        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:6px;">
+                            <span style="color:#38bdf8; font-size:0.82rem; font-weight:bold;">${{m.kinematic_label || 'Elementary Gesture'}}</span>
+                            <span style="font-size:0.65rem; background:#0f172a; border:1px solid #334155; color:#10b981; padding:2px 6px; border-radius:4px; font-family:monospace;">Arc ${{m.mean_arc_mm}} mm</span>
+                        </div>
+                        <div style="height:125px; background:#050914; border:1px solid rgba(56, 189, 248, 0.45); border-radius:6px; display:flex; align-items:center; justify-content:center; padding:8px; margin-bottom:8px;">
+                            ${{cleanSvgString(m.svg_content || '')}}
+                        </div>
+                        <div style="font-size:0.74rem; color:var(--text-muted); line-height:1.4;">
+                            <div>Mean Span: <strong style="color:#38bdf8;">${{m.mean_width_mm}} × ${{m.mean_height_mm}} mm</strong> | Arc Length: <strong>${{m.mean_arc_mm}} mm</strong></div>
+                            <div style="font-size:0.68rem; margin-top:2px;">Rank #${{m.rank}} atomic stroke primitive</div>
+                        </div>
+                    </div>
+                `).join('');
+                return;
+            }}
+
             if (subEl) {{
                 const nPages = activeBundle.indexed_pages_count || cat.indexed_pages_count || 1;
                 const totG = activeBundle.total_glyphs || cat.total_glyphs || 0;
-                subEl.innerHTML = `<strong style="color:var(--accent);">${{archList.length}} Canonical Archetypes</strong> across <strong>${{Number(totG).toLocaleString()}}</strong> observed glyphs on <strong>${{nPages}}</strong> processed page(s) (zero extrapolated counts). Each card compares Scan | Quill Ductus 40° | Euler-Bernoulli | Reference; up to 36 conformant samples sorted by ascending Euclidean distance to cluster medoid (interleaved across processed folios).`;
+                subEl.innerHTML = `<strong style="color:var(--accent);">${{archList.length}} Canonical Archetypes (Gxx)</strong> composed from <strong>${{gestList.length}} Elementary Gestemes (Mxx)</strong> across <strong>${{Number(totG).toLocaleString()}}</strong> observed glyphs on <strong>${{nPages}}</strong> Forger workbench page(s) (Continuous Bézier Clustering + Generative Substitutability Gate).`;
             }}
             grid.innerHTML = archList.map(a => {{
                 const cm = getTranslitMatch(a);
@@ -4230,7 +4504,7 @@ def generate_explorer_html(
                         ${{refSvgElem}}
                     </div>
                     <div style="font-size:0.75rem; color:var(--text-muted); line-height:1.3;">
-                        <div>Mean Strokes: <strong>${{a.mean_strokes}}</strong> | Loops: <strong>${{loopCountVal}}</strong> | Physical Scale: <strong style="color:#38bdf8;">${{a.mean_width_mm ? `${{a.mean_width_mm}}×${{a.mean_height_mm}} mm (${{a.mean_width_dmm}}×${{a.mean_height_dmm}} dmm)` : 'Metric'}}</strong></div>
+                        <div>Mean Strokes: <strong>${{a.mean_strokes}}</strong> | Gestemes: <strong style="color:#10b981; font-family:monospace;">${{(a.gesteme_sequence && a.gesteme_sequence.length > 0) ? a.gesteme_sequence.join('+') : 'M01'}}</strong> | Scale: <strong style="color:#38bdf8;">${{a.mean_width_mm ? `${{a.mean_width_mm}}×${{a.mean_height_mm}} mm` : 'Metric'}}</strong></div>
                         <div style="margin-top:2px; font-size:0.70rem;">Medoid ID: <code>${{a.exemplar_id}}</code></div>
                     </div>
                     <button class="btn-variations" onclick="event.stopPropagation(); openArchetypeVariations('${{a.type_id}}')" title="Displays top ${{a.sample_instances ? a.sample_instances.length : 0}} conformant samples (max 36) sorted by ascending Euclidean distance to cluster medoid across processed folios">

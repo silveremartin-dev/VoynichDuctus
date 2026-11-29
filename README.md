@@ -46,9 +46,9 @@
 **What does this project actually do?**  
 Give `VoynichDuctus` raw scans of any manuscript—whether historical, undeciphered, or completely invented—and it executes a **100% automated, end-to-end paleographical analysis without any human intervention or prior alphabet**:
 
-1. **Automatic Spatial Recognition (Lines $\to$ Words $\to$ Word Decomposition into Letters & Glyphs)**:
+1. **Automatic Spatial Recognition & Causal "Forger" Word Reconstruction (Lines $\to$ Words $\to$ Gestemes `Mxx` $\to$ Glyphs `Gxx`)**:
    - Filters out colored illustrations and parchment stains, detects text lines, and partitions the page into **strictly disjoint lexical words** (via Voronoi/watershed boundary arbitration with zero overlapping boxes).
-   - Decomposes each word into its constituent **letters, glyphs, and decoupled supralinear diacritics** using our converged **Generative Typewriter + Viterbi MDL (`GenerativeTypewriterDecomposer`)** closed-loop engine — combining a corpus-induced `24×24` visual character sprite dictionary, topological loop invariants (`0L / 1L / 2+L`), and dynamic programming minimum-description-length decoding (outperforming earlier valley/PCA/consensus heuristics `A / B / C` while cutting pipeline runtime by ~3×).
+   - Reconstructs each continuous grayscale word envelope $I_{\text{ink}}(y, x)$ left-to-right via 1-pass biomechanical Bézier pursuit (`ForgerWordEngine`), discovers elementary scribal **Gestemes (`M01..Mnn`)**, disentangles superposed benched gallows (`cth -> ch + t`) via Occam's Razor, and composes strokes into glyphs via spatial BPE/MDL (`ForgerGlyphComposer`).
 2. **Automatic Dual-Engine Kinematic Ductus Reconstruction (*Offline-to-Online Derendering*)**:
    - Infers how the writer's hand actually moved across the page and displays **two complementary ductus reconstructions side-by-side** for every glyph:
      1. **Quill Calligraphic Bézier Silhouette Fit (40° Nib)**: Crossing-preserving topological centerline extraction + 11-o'clock loop rings + normal-axis silhouette centering + residual uncovered-ink recovery + `IoU`-optimal 40° beveled quill width calibration (`IoU = 0.607`, `Recall = 77.9%` across HD Voynich glyphs).
@@ -100,11 +100,11 @@ The pipeline compiles its entire multi-codex output into a standalone, zero-depe
 
 ---
 
-### 2.3 Unified Generative Typewriter + Viterbi MDL Word Segmentation
+### 2.3 Causal "Forger" Word-Ductus-First Reconstruction & Full-Page Retro-Writing (`forger_bezier_mm_v6`)
 
-`VoynichDuctus` uses a single **Generative Typewriter + Viterbi Minimum Description Length (MDL)** word decomposer (`GenerativeTypewriterDecomposer`):
-1. **Candidate Cut Lattice**: Builds a strictly disjoint 2D ink lattice from topological components, supralinear diacritic decoupling ($\le 0.55\text{ mm}$), EDT ink valleys, and 1D horizontal latent velocity peaks $\|dZ/dx\|$ — never slicing through closed loops (`0L / 1L / 2+L`).
-2. **Unsupervised Sprite Dictionary + Viterbi MDL**: Induces visual character templates directly across the manuscript via Ward clustering and decodes the globally optimal character sequence balancing template reconstruction MSE, physical millimeter width priors, and open-prefix coalescence (`ch`, `cth`).
+`VoynichDuctus` executes a causal **Word-Ductus-First ("Forger")** pipeline (`ForgerWordDecomposer` + `ForgerGlyphComposer`):
+1. **1-Pass Continuous Grayscale Bézier Pursuit (`ForgerWordEngine`)**: Reconstructs each word envelope $I_{\text{ink}}(y, x) \in [0, 1]$ left-to-right with 40° beveled quill / cursive Bézier trajectories, subtracting rendered ink from the residual $R(y, x)$ so strokes never re-trace over existing ink.
+2. **Two-Tier Gestemes (`Mxx`) $\to$ Glyphs (`Gxx`) & Generative Forger Gate**: Discovers ~12–18 elementary scribal **Gestemes (`M01..Mnn`)**, disentangles superposed benched gallows (`cth -> ch + t`) via Occam's Razor, clusters glyphs via Continuous Bézier Winding + Generative Substitutability Split/Merge Gate (eliminating `0L/1L` duplicate archetypes), and supports **3-Way Full-Page Retro-Writing (`1. Scan` | `2. Forger Free Bézier` | `3. Canonical Gxx Rewrite`)** directly in `grand_glyph_explorer.html`.
 
 ---
 
@@ -303,23 +303,23 @@ In Panel 4 of the Explorer, the number of physical components $N$ extracted insi
 Every execution of `scripts/build_dynamic_grand_explorer.py` dynamically recomputes and injects the exact corpus counts and `BenchmarkSuite` diagnostics from `data/processed/atlas_dataset/` into both `grand_glyph_explorer.html` and the block below (zero hardcoded statistics):
 
 <!-- LIVE_CORPUS_STATS_START -->
-*Auto-synchronized from `data/processed/atlas_dataset/` on `2026-11-28 21:48:23` via `scripts/build_dynamic_grand_explorer.py`:*
+*Auto-synchronized from `data/processed/atlas_dataset/` on `2026-11-29 14:17:19` via `scripts/build_dynamic_grand_explorer.py`:*
 
 | Metric / Database Scope | Voynich Manuscript (Beinecke MS 408 · 225 mm) | Codex Seraphinianus (1981 · 350 mm) |
 | :--- | :--- | :--- |
-| **Indexed Dataset Pages (Canvas Stubs)** | **225** folios (37,601 words, 157,196 glyphs) | **371** pages (63,999 words, 379,483 glyphs) |
-| **Active HD Reprocessed Set** | **225** HD folios (`f100r, f100v, f101r1, f101v2, f102r1, f102r2, f102v1, f102v2`) | **352** HD plates (`serafini_p002, serafini_p004, serafini_p006, serafini_p008, serafini_p010, serafini_p011, serafini_p012, serafini_p013`) |
-| **Processed Words & Glyphs (`GenerativeTypewriterDecomposer`)** | **37,601** words · **157,196** isolated glyphs | **63,999** words · **379,483** isolated glyphs |
-| **Live Canonical Alphabet Size (100% Coverage)** | **41** emergent archetypes | **56** emergent archetypes |
+| **Indexed Dataset Pages (Canvas Stubs)** | **225** folios (37,601 words, 3,568 glyphs) | **371** pages (63,999 words, 631 glyphs) |
+| **Active HD Reprocessed Set** | **5** HD folios (`f1r, f1v, f2r, f2v, f3r`) | **6** HD plates (`serafini_p002, serafini_p004, serafini_p006, serafini_p008, serafini_p010, serafini_p030`) |
+| **Processed Words & Glyphs (`ForgerWordDecomposer` v6)** | **575** words · **3,568** isolated glyphs | **183** words · **631** isolated glyphs |
+| **Live Canonical Alphabet Size (100% Coverage)** | **52** emergent archetypes | **40** emergent archetypes |
 
 | Corpus / Seeded Control (`BenchmarkSuite`) | Evaluated Scope | $H_1$ (bits) | $H_2$ Cond. (bits) | Hurst $H$ (DFA) | LZMA Ratio | Markov Top-1 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Voynich (HD Ductus G-Tokens)** | 225 HD folios (37601 words) | 4.64 | 4.39 | 0.770 | 0.180 | O1=18% / O2=19% |
-| **Codex Seraphinianus (Ribbon G-Tokens)** | 352 text pages (63999 words) | 5.45 | 5.11 | 0.800 | 0.200 | O1=11% / O2=13% |
-| **Natural Latin Herbal (Control)** | Seeded baseline (37581 words) | 4.04 | 3.28 | 0.500 | 0.020 | O1=22% / O2=47% |
-| **Timm Self-Citation (Baseline)** | Seeded baseline (37581 words) | 3.16 | 2.97 | 0.620 | 0.010 | O1=22% / O2=31% |
-| **Rugg Cardan Grille (Baseline)** | Seeded baseline (37581 words) | 3.74 | 2.40 | 0.510 | 0.090 | O1=37% / O2=45% |
-| **Random Uniform Noise (Baseline)** | Seeded baseline (37581 words) | 4.70 | 4.70 | 0.220 | 0.580 | O1=4% / O2=6% |
+| **Voynich (HD Ductus G-Tokens)** | 5 HD folios (575 words) | 5.00 | 4.34 | 0.680 | 0.230 | O1=15% / O2=41% |
+| **Codex Seraphinianus (Ribbon G-Tokens)** | 6 text pages (183 words) | 5.07 | 3.05 | 0.990 | 0.300 | O1=29% / O2=68% |
+| **Natural Latin Herbal (Control)** | Seeded baseline (574 words) | 4.04 | 3.28 | 0.860 | 0.200 | O1=22% / O2=48% |
+| **Timm Self-Citation (Baseline)** | Seeded baseline (574 words) | 3.18 | 2.29 | 0.600 | 0.130 | O1=38% / O2=65% |
+| **Rugg Cardan Grille (Baseline)** | Seeded baseline (574 words) | 3.74 | 2.38 | 0.700 | 0.280 | O1=37% / O2=47% |
+| **Random Uniform Noise (Baseline)** | Seeded baseline (574 words) | 4.69 | 4.51 | 0.470 | 0.630 | O1=8% / O2=32% |
 <!-- LIVE_CORPUS_STATS_END -->
 
 > [!IMPORTANT]

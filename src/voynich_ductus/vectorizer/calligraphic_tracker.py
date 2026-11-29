@@ -378,7 +378,7 @@ class CalligraphicVectorizer:
             )
             return curs_strokes if curs_strokes else [self._make_impact_stroke(pts_all, 0, ppm, w_nib_mm)]
 
-        stroke_limit = min(4, max_strokes) if max_strokes is not None else 4
+        stroke_limit = min(6, max_strokes) if max_strokes is not None else 4
         labeled_mask, num_features = label(mask_bool, structure=np.ones((3, 3), dtype=bool))
         if num_features == 0:
             return []

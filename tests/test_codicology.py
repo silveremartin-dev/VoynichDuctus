@@ -97,9 +97,8 @@ def test_davis_five_scribes_and_forensics():
         get_davis_scribe_attribution,
         extract_davis_scribal_forensics,
     )
-    from voynich_ductus.embeddings.word_decomposition import GenerativeTypewriterDecomposer
+    from voynich_ductus.embeddings.word_decomposition import ForgerWordDecomposer
     from voynich_ductus.ingestion.metric_scale import MetricScaleCalibration
-    from voynich_ductus.vectorizer.calligraphic_tracker import CalligraphicVectorizer
 
     assert DAVIS_FIVE_SCRIBES_CITATION["year"] == 2022
     assert get_davis_scribe_attribution("f1r") == 1
@@ -133,24 +132,15 @@ def test_davis_five_scribes_and_forensics():
     assert forensics["n_mean_left_reach_mm"] > 0.0
     assert forensics["bridge_gallows_count"] == 1
 
-    # Verify closed-loop Ductus -> Word Re-Segmentation splits an over-wide 5-minim fused compound
+    # Verify ForgerWordDecomposer splits wide multi-letter baseline chains at hole-safe valleys
     cal = MetricScaleCalibration(manuscript_type="voynich", custom_px_per_mm=10.0)
-    decomp = GenerativeTypewriterDecomposer(is_serafini=False)
-    vec = CalligraphicVectorizer()
-    wide_mask = np.zeros((24, 56), dtype=bool)
-    for idx_m, cx in enumerate((5, 15, 25, 38, 48)):
-        wide_mask[4:20, cx : cx + 3] = True
-    wide_mask[18:20, 5:50] = True  # Thin baseline ligature connecting two multi-minim glyphs
-    wide_mask[18:20, 28:35] = False
-    wide_mask[19, 28:35] = True    # 1-px hairline valley at x=31
-    slices = [{
-        "mask": wide_mask,
-        "bbox_local": (0, 0, 24, 56),
-        "area": int(np.sum(wide_mask)),
-        "diacritics": [],
-        "is_dot": False,
-        "typewriter_proto_id": "TW_00",
-    }]
-    recut = decomp.refine_glyph_slices_with_ductus(slices, vectorizer=vec, scale_calib=cal)
-    assert len(recut) == 2
+    decomp = ForgerWordDecomposer(is_serafini=False)
+    wide_mask = np.zeros((28, 56), dtype=bool)
+    for cx in (6, 16, 38, 48):
+        wide_mask[6:22, cx : cx + 4] = True
+    wide_mask[20:22, 6:20] = True
+    wide_mask[20:22, 38:52] = True
+    wide_mask[21, 20:38] = True  # Thin 1-px hairline bridge across valley at x=29
+    recut = decomp.decompose_word(wide_mask, scale_calib=cal)
+    assert len(recut) >= 2
 

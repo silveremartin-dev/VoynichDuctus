@@ -1,0 +1,208 @@
+"""
+Clean-Slate "Forger" (`forger_bezier_mm_v6`) Workbench Runner (`scripts/run_forger_workbench.py`).
+
+1. Purges 100% of legacy pixel-sliced glyphs, stale catalogues, and stale DINOv2 patch caches across
+   `data/processed/atlas_dataset/` (preserving ONLY raw `.jpg` scan images and raw word `bbox` envelopes).
+2. Runs the 1-pass causal Forger word-ductus-first pipeline (`enrich_corpus_forger`) jointly across:
+     - Voynich Manuscript (5 HD folios): `f1r, f1v, f2r, f2v, f3r`
+     - Codex Seraphinianus (6 pages): `serafini_p002, serafini_p004, serafini_p006, serafini_p008, serafini_p010, serafini_p030`
+3. Induces fresh Elementary Gesteme (`M01..Mnn`) and Canonical Glyph Archetype (`G01..Gnn`) catalogues
+   from scratch via Continuous Bézier Clustering + Generative Substitutability Gate, updating all 11
+   page JSONs with synchronized `canonical_type` assignments.
+"""
+
+import json
+from pathlib import Path
+import sys
+import time
+from typing import Any, Dict, List, Tuple
+
+import cv2
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src"))
+
+from voynich_ductus.clustering.glyph_catalogue import GlyphCatalogue
+from voynich_ductus.embeddings.multimodel_pipeline import (
+    CURRENT_DUCTUS_ENGINE_VERSION,
+    configure_gentle_worker_environment,
+    enrich_corpus_forger,
+)
+from voynich_ductus.ingestion.metric_scale import MetricScaleCalibration
+
+
+VOYNICH_WORKBENCH_PAGES = ["f1r", "f1v", "f2r", "f2v", "f3r"]
+SERAFINI_WORKBENCH_PAGES = [
+    "serafini_p002",
+    "serafini_p004",
+    "serafini_p006",
+    "serafini_p008",
+    "serafini_p010",
+    "serafini_p030",
+]
+
+
+def purge_legacy_dataset_artifacts(atlas_dir: Path) -> Tuple[int, int]:
+    """
+    Purges all legacy glyphs from non-workbench pages (keeping raw `lines`/`words` `bbox` envelopes
+    intact) and deletes stale alphabet catalogues + DINOv2 cache.
+    """
+    keep_v = set(VOYNICH_WORKBENCH_PAGES)
+    keep_s = set(SERAFINI_WORKBENCH_PAGES)
+
+    for stale_file in (
+        atlas_dir / "voynich" / "voynich_alphabet_catalogue.json",
+        atlas_dir / "seraphinianus" / "seraphinianus_alphabet_catalogue.json",
+        atlas_dir / "voynich" / "voynich_gesteme_catalogue.json",
+        atlas_dir / "seraphinianus" / "seraphinianus_gesteme_catalogue.json",
+    ):
+        if stale_file.exists():
+            stale_file.unlink()
+
+    purged_v = 0
+    for jf in sorted((atlas_dir / "voynich" / "pages").glob("*.json")):
+        if jf.stem in keep_v:
+            continue
+        data = json.loads(jf.read_text(encoding="utf-8"))
+        if data.get("glyphs") or data.get("ductus_engine_version") != "unprocessed_envelope":
+            data["glyphs"] = []
+            data["glyph_count"] = 0
+            data.pop("glyphs_neural_pca", None)
+            data.pop("glyphs_hybrid_consensus", None)
+            data["ductus_engine_version"] = "unprocessed_envelope"
+            data["segmentation_modes"] = []
+            for w in data.get("words", []):
+                w.pop("polygon", None)
+                w.pop("gesteme_sequence", None)
+            jf.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            purged_v += 1
+
+    purged_s = 0
+    for jf in sorted((atlas_dir / "seraphinianus" / "pages").glob("*.json")):
+        if jf.stem in keep_s:
+            continue
+        data = json.loads(jf.read_text(encoding="utf-8"))
+        if data.get("glyphs") or data.get("ductus_engine_version") != "unprocessed_envelope":
+            data["glyphs"] = []
+            data["glyph_count"] = 0
+            data.pop("glyphs_neural_pca", None)
+            data.pop("glyphs_hybrid_consensus", None)
+            data["ductus_engine_version"] = "unprocessed_envelope"
+            data["segmentation_modes"] = []
+            for w in data.get("words", []):
+                w.pop("polygon", None)
+                w.pop("gesteme_sequence", None)
+            jf.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            purged_s += 1
+
+    return purged_v, purged_s
+
+
+def process_manuscript_workbench(
+    ms_dir: Path,
+    page_ids: List[str],
+    manuscript_type: str,
+) -> Dict[str, Any]:
+    t0 = time.time()
+    page_items: List[Tuple[Dict[str, Any], Any]] = []
+    json_paths: List[Path] = []
+
+    for pid in page_ids:
+        jf = ms_dir / "pages" / f"{pid}.json"
+        if not jf.exists():
+            raise FileNotFoundError(f"Missing page envelope JSON: {jf}")
+        pdata = json.loads(jf.read_text(encoding="utf-8"))
+        pdata["page_id"] = pid
+        # Clear any legacy glyphs before Forger run
+        pdata["glyphs"] = []
+        pdata["glyph_count"] = 0
+
+        img_rel = pdata.get("image_path") or f"pages/{pid}.jpg"
+        img_path = ms_dir / img_rel
+        if not img_path.exists():
+            img_path = ms_dir / "pages" / f"{pid}.jpg"
+        img_bgr = cv2.imread(str(img_path))
+        if img_bgr is None:
+            raise FileNotFoundError(f"Missing page scan image: {img_path}")
+
+        page_items.append((pdata, img_bgr))
+        json_paths.append(jf)
+
+    print(f"\n[{manuscript_type.upper()}] Running Stage 1-3 Forger pursuit + Gesteme + MDL composition on {len(page_items)} pages...")
+    gesteme_cat, total_glyphs = enrich_corpus_forger(
+        page_items,
+        manuscript_type=manuscript_type,
+        restore_rosetta_boxes=(manuscript_type == "voynich"),
+    )
+
+    all_glyphs: List[Dict[str, Any]] = []
+    rule_counts: Dict[str, int] = {}
+    for pdata, _ in page_items:
+        for g in pdata.get("glyphs", []):
+            g["corpus_type"] = manuscript_type
+            all_glyphs.append(g)
+            r = g.get("composition_rule", "forger_mdl")
+            rule_counts[r] = rule_counts.get(r, 0) + 1
+
+    print(
+        f"[{manuscript_type.upper()}] Extracted {gesteme_cat['total_elementary_strokes']} elementary strokes -> "
+        f"{gesteme_cat['gesteme_count']} Gestemes (M01..M{gesteme_cat['gesteme_count']:02d}) -> "
+        f"{len(all_glyphs)} composed glyphs | rules={rule_counts}"
+    )
+
+    print(f"[{manuscript_type.upper()}] Running Stage 4 Continuous Bézier Clustering + Generative Forger Gate...")
+    scale_calib = MetricScaleCalibration(manuscript_type=manuscript_type)
+    cat_builder = GlyphCatalogue(target_alphabet_size=None)
+    dual_cat = cat_builder.build_dual_catalogues(
+        all_glyphs, corpus_type=manuscript_type, scale_calib=scale_calib
+    )
+    dual_cat["indexed_pages_count"] = len(page_items)
+    dual_cat["ductus_engine_version"] = CURRENT_DUCTUS_ENGINE_VERSION
+    dual_cat["gesteme_catalogue"] = gesteme_cat
+
+    cat_path = ms_dir / f"{manuscript_type}_alphabet_catalogue.json"
+    gest_path = ms_dir / f"{manuscript_type}_gesteme_catalogue.json"
+    cat_builder.export_catalogue_json(dual_cat, cat_path)
+    gest_path.write_text(json.dumps(gesteme_cat, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    # Write back synchronized canonical_type & euler_canonical_type onto each page JSON!
+    for (pdata, _), jf in zip(page_items, json_paths):
+        for g in pdata.get("glyphs", []):
+            g.pop("corpus_type", None)
+        jf.write_text(json.dumps(pdata, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    elapsed = time.time() - t0
+    em = dual_cat.get("emergence_metadata", {})
+    print(
+        f"[{manuscript_type.upper()}] Completed in {elapsed:.1f}s -> "
+        f"{dual_cat['canonical_alphabet_size']} Canonical Archetypes (G01..G{dual_cat['canonical_alphabet_size']:02d}) "
+        f"| emergence={em}"
+    )
+    for entry in dual_cat["alphabet"][:12]:
+        cm = entry.get("corpus_match", {})
+        eq = cm.get("eva_equivalent") or cm.get("serafini_code") or "—"
+        print(
+            f"   {entry['type_id']}: freq={entry['frequency']:4d} ({entry['percentage']:5.2f}%) | "
+            f"strokes={entry['mean_strokes']:.2f} | {entry['mean_width_mm']:.2f}x{entry['mean_height_mm']:.2f} mm | "
+            f"gestemes={entry.get('gesteme_sequence', [])} | ref={eq}"
+        )
+    return dual_cat
+
+
+def main() -> None:
+    import os
+    try:
+        import torch
+        torch.set_num_threads(max(4, (os.cpu_count() or 8) // 2))
+    except Exception:
+        pass
+    atlas_dir = ROOT / "data" / "processed" / "atlas_dataset"
+    purged_v, purged_s = purge_legacy_dataset_artifacts(atlas_dir)
+    print(f"[CLEAN SLATE] Purged legacy glyphs from {purged_v} Voynich & {purged_s} Seraphinianus non-workbench envelopes.")
+
+    process_manuscript_workbench(atlas_dir / "voynich", VOYNICH_WORKBENCH_PAGES, "voynich")
+    process_manuscript_workbench(atlas_dir / "seraphinianus", SERAFINI_WORKBENCH_PAGES, "seraphinianus")
+
+
+if __name__ == "__main__":
+    main()

@@ -115,6 +115,7 @@ def _clean_alphabet_list(arch_list: list, pages_img_dir: Optional[Path] = None, 
                     "svg_content": inst.get("svg_content", inst.get("ductus_svg", "")),
                     "euler_svg_content": inst.get("euler_svg_content", ""),
                     "euler_stroke_count": inst.get("euler_stroke_count", len(inst.get("euler_strokes", []))),
+                    "gesteme_sequence": inst.get("gesteme_sequence", []),
                     "eva_char": inst.get("eva_char", "")
                 })
             else:
@@ -164,6 +165,8 @@ def _clean_alphabet_list(arch_list: list, pages_img_dir: Optional[Path] = None, 
             "exemplar_svg": arch.get("exemplar_svg", ""),
             "exemplar_svg_content": arch.get("exemplar_svg_content", ""),
             "exemplar_euler_svg_content": arch.get("exemplar_euler_svg_content", ""),
+            "canonical_strokes_mm": arch.get("canonical_strokes_mm", []),
+            "gesteme_sequence": arch.get("gesteme_sequence", []),
             "mean_strokes": arch.get("mean_strokes"),
             "mean_height": arch.get("mean_height"),
             "mean_width": arch.get("mean_width"),
@@ -180,7 +183,7 @@ def _clean_alphabet_list(arch_list: list, pages_img_dir: Optional[Path] = None, 
 
 
 def clean_catalogue_for_embed(cat_dict: dict, pages_img_dir: Optional[Path] = None, img_cache: Optional[dict] = None) -> dict:
-    """Cleans the unified Canonical Alphabet (each card with Scan, Quill 40° Bézier, Euler-Bernoulli, Symbol) for Explorer HTML."""
+    """Cleans the unified Canonical Alphabet + Elementary Gesteme Catalogue for Explorer HTML."""
     if img_cache is None:
         img_cache = {}
     cleaned_a = _clean_alphabet_list(cat_dict.get("alphabet", []), pages_img_dir=pages_img_dir, img_cache=img_cache)
@@ -188,6 +191,8 @@ def clean_catalogue_for_embed(cat_dict: dict, pages_img_dir: Optional[Path] = No
         "total_glyphs": cat_dict.get("total_glyphs", 0),
         "indexed_pages_count": cat_dict.get("indexed_pages_count", 1),
         "canonical_alphabet_size": len(cleaned_a),
+        "emergence_metadata": cat_dict.get("emergence_metadata", {}),
+        "gesteme_catalogue": cat_dict.get("gesteme_catalogue", {}),
         "alphabet": cleaned_a,
     }
 
@@ -263,8 +268,9 @@ def rebuild_dual_catalogue_from_pages(
                 "loop_count": g.get("loop_count", -1),
                 "stroke_count": g.get("stroke_count", 1),
                 "euler_stroke_count": g.get("euler_stroke_count", len(g.get("euler_strokes", []))),
+                "gesteme_sequence": g.get("gesteme_sequence", []),
                 "eva_char": g.get("eva_char", ""),
-                "strokes": [{"points": s.get("points", [])} for s in g.get("strokes", [])],
+                "strokes": [{"points": s.get("points", []), "px_per_mm": s.get("px_per_mm", 0.0)} for s in g.get("strokes", [])],
             })
         del pdata
 
@@ -347,6 +353,12 @@ def rebuild_dual_catalogue_from_pages(
                     s_inst["svg_content"] = rich_lookup[sid]["svg_content"]
                     s_inst["euler_svg_content"] = rich_lookup[sid]["euler_svg_content"]
 
+    gest_file = pages_dir.parent / f"{corpus_type}_gesteme_catalogue.json"
+    if gest_file.exists():
+        try:
+            cat["gesteme_catalogue"] = json.loads(gest_file.read_text(encoding="utf-8"))
+        except Exception:
+            pass
     builder.export_catalogue_json(cat, out_cat_path)
     return cat
 
@@ -541,7 +553,7 @@ def sync_readme_live_stats(live_stats: dict, readme_path: Path) -> None:
         "| :--- | :--- | :--- |",
         f"| **Indexed Dataset Pages (Canvas Stubs)** | **{v.get('indexed_pages_total', 0):,}** folios ({v.get('indexed_words_total', 0):,} words, {v.get('indexed_glyphs_total', 0):,} glyphs) | **{s.get('indexed_pages_total', 0):,}** pages ({s.get('indexed_words_total', 0):,} words, {s.get('indexed_glyphs_total', 0):,} glyphs) |",
         f"| **Active HD Reprocessed Set** | **{v.get('processed_pages_count', 0)}** HD folios (`{v_ids}`) | **{s.get('processed_pages_count', 0)}** HD plates (`{s_ids}`) |",
-        f"| **Processed Words & Glyphs (`GenerativeTypewriterDecomposer`)** | **{v.get('processed_words', 0):,}** words · **{v.get('processed_glyphs_a', 0):,}** isolated glyphs | **{s.get('processed_words', 0):,}** words · **{s.get('processed_glyphs_a', 0):,}** isolated glyphs |",
+        f"| **Processed Words & Glyphs (`ForgerWordDecomposer` v6)** | **{v.get('processed_words', 0):,}** words · **{v.get('processed_glyphs_a', 0):,}** isolated glyphs | **{s.get('processed_words', 0):,}** words · **{s.get('processed_glyphs_a', 0):,}** isolated glyphs |",
         f"| **Live Canonical Alphabet Size (100% Coverage)** | **{v.get('alphabet_a_size', 0)}** emergent archetypes | **{s.get('alphabet_a_size', 0)}** emergent archetypes |",
         "",
         "| Corpus / Seeded Control (`BenchmarkSuite`) | Evaluated Scope | $H_1$ (bits) | $H_2$ Cond. (bits) | Hurst $H$ (DFA) | LZMA Ratio | Markov Top-1 |",
@@ -642,8 +654,8 @@ def main(skip_catalogue: bool = False):
         f"({s_cat['total_glyphs']} glyphs across {s_cat['indexed_pages_count']} pages)."
     )
 
-    # 1. Index Voynich Pages
-    print("[*] Indexing Voynich pages...")
+    # 1. Index Voynich Pages (strictly active processed Forger workbench folios, zero legacy/empty stubs)
+    print("[*] Indexing active Voynich Forger pages...")
     from voynich_ductus.ingestion.codicology import natural_folio_sort_key, build_folio_codicology_registry
 
     v_json_files = sorted((voynich_dir / "pages").glob("*.json"), key=lambda p: natural_folio_sort_key(p.stem))
@@ -653,6 +665,8 @@ def main(skip_catalogue: bool = False):
 
     for idx, jf in enumerate(v_json_files):
         stub = parse_page_stub_fast(jf, "voynich")
+        if stub.get("glyph_count", 0) <= 0:
+            continue
         c_info = cod_reg.get(stub["page_id"], {})
         stub["quire_id"] = c_info.get("quire", "")
         stub["section"] = c_info.get("section", "")
@@ -663,8 +677,7 @@ def main(skip_catalogue: bool = False):
         stub["ld_index"] = c_info.get("ld_index", idx + 1)
         stub["notes"] = c_info.get("notes", "")
 
-        # Pre-load full content for f1r (page 0)
-        if idx == 0:
+        if len(v_pages_stubs) == 0:
             with open(jf, "r", encoding="utf-8") as f_full:
                 p_full = json.load(f_full)
             stub["lines"] = p_full.get("lines", [])
@@ -674,16 +687,18 @@ def main(skip_catalogue: bool = False):
             stub["yield_report"] = p_full.get("yield_report", {})
         v_pages_stubs.append(stub)
 
-    print(f"  [+] Indexed {len(v_pages_stubs)} Voynich folios.")
+    print(f"  [+] Indexed {len(v_pages_stubs)} active Voynich Forger folios.")
 
-    # 2. Index Seraphinianus Pages
-    print("[*] Indexing Codex Seraphinianus pages...")
+    # 2. Index Seraphinianus Pages (strictly active processed Forger workbench pages)
+    print("[*] Indexing active Codex Seraphinianus Forger pages...")
     s_json_files = sorted((serafini_dir / "pages").glob("*.json"))
     s_pages_stubs = []
 
     for idx, jf in enumerate(s_json_files):
         stub = parse_page_stub_fast(jf, "seraphinianus")
-        if jf.stem == "serafini_p030":
+        if stub.get("glyph_count", 0) <= 0:
+            continue
+        if len(s_pages_stubs) == 0 or jf.stem == "serafini_p030":
             with open(jf, "r", encoding="utf-8") as f_full:
                 p_full = json.load(f_full)
             stub["lines"] = p_full.get("lines", [])

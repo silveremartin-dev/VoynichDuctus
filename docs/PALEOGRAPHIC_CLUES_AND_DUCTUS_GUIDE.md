@@ -1,8 +1,8 @@
-# Paleographic Synthesis, Scribal Physics & Complete v4 Model Specification
-*Unified Scientific & Mathematical Reference for Autonomous Word Decomposition, Kinematic Ductus Derendering & Emergent Alphabet Induction in `VoynichDuctus`*
+# Paleographic Synthesis, Scribal Physics & Complete v6 Forger Model Specification
+*Unified Scientific & Mathematical Reference for Causal Word-Ductus-First Reconstruction, Elementary Gestemes (`Mxx`), Occam MDL Glyph Composition & Emergent Alphabet Induction (`Gxx`) in `VoynichDuctus`*
 
 > **Role of this document (`docs/PALEOGRAPHIC_CLUES_AND_DUCTUS_GUIDE.md`)**:  
-> This unified reference combines the **paleographic & epistemic synthesis** (why human transliterations like EVA create circularity bias, how 15th-century Italian Humanist Cursive and Lisa Fagin Davis's 5-Scribe model ground our laws, and how Voynich compares to *Codex Seraphinianus*) with the **complete mathematical and algorithmic specification** of the `humanist_quill_mm_v4` engine.  
+> This unified reference combines the **paleographic & epistemic synthesis** (why human transliterations like EVA create circularity bias, how 15th-century Italian Humanist Cursive and Lisa Fagin Davis's 5-Scribe model ground our laws, and how Voynich compares to *Codex Seraphinianus*) with the **complete mathematical and algorithmic specification** of the causal `forger_bezier_mm_v6` architecture.  
 > *(For software architecture & CLI commands, see [`PROJECT_STATUS_REPORT.md`](PROJECT_STATUS_REPORT.md); for live auto-synced corpus counts & `BenchmarkSuite` metrics, see Section 9 of [`../README.md`](../README.md).)*
 
 ---
@@ -66,12 +66,13 @@ Digital manuscript scans vary from $\approx 6.3\text{ px/mm}$ (1600 px Seraphini
 
 ---
 
-## 5. Closed-Loop Word Decomposition & Paleographic Self-Calibration
+## 5. Causal "Forger" Word-Ductus-First Pipeline (`forger_bezier_mm_v6`) & Paleographic Self-Calibration
 
-### A. Generative Typewriter + Closed-Loop Ductus Word Re-Segmentation (`word_decomposition.py`)
-1. **Disjoint Candidate Cut Lattice (`_build_word_lattice`)**: Combines connected components, supralinear diacritics ($\le 0.55\text{ mm}$), EDT ink valleys, and 1D reading-axis latent velocity peaks $\|dZ/dx\|$ from `WordScribalEncoder`, locking all interior loop cavities so cuts never slice across closed bowls.
-2. **Unsupervised `24×24` Sprite Dictionary & Viterbi MDL (`fit_on_word_masks`, `decompose_word`)**: Induces character templates per loop stratum via Ward clustering and decodes the globally optimal character sequence via dynamic programming.
-3. **Closed-Loop Ductus Feedback (`refine_glyph_slices_with_ductus`)**: Any wide Voynich slice ($W \ge 3.10\text{ mm}$) that saturates all 4 quill strokes (`len(strokes) == 4`) while leaving $\ge 14\%$ ($\ge 0.35\text{ mm}^2$) uncovered ink residue is automatically re-cut at its deepest hole-safe interior ink valley.
+### A. Causal Word-Ductus-First Architecture (`ForgerWordEngine` + `ForgerGlyphComposer`)
+Rather than slicing words into broken pixel boxes first, `forger_bezier_mm_v6` reproduces the manuscript in causal scribal order:
+1. **1-Pass Continuous Grayscale Bézier Pursuit (`ForgerWordEngine.reconstruct_word_strokes`)**: Calibrates continuous normalized ink darkness $I_{\text{ink}}(y, x) \in [0, 1]$ from local parchment radiometry and reconstructs each word envelope left-to-right with 40° beveled quill / cursive Bézier trajectories, subtracting each stroke's rendered ribbon from the unexplained residual $R(y, x)$ so strokes never re-trace over existing ink.
+2. **Two-Tier Gesteme (`M01..Mnn`) & MDL/Occam Composition (`ForgerGlyphComposer`)**: Discovers ~12–18 canonical elementary scribal gestures (`Mxx`), disentangles superposed benched gallows (`cth -> ch + t`, `ckh -> ch + k`) via Occam's Razor instead of creating rare composite monsters, binds touching open strokes under Humanist Closed-Bowl Exclusivity, merges systematic dry-split pairs via corpus spatial BPE/MDL (`PMI`), and partitions contested crossing pixels strictly by stroke distance.
+3. **Continuous Bézier Clustering + Generative Substitutability Gate (`GlyphCatalogue`)**: Removes rigid binary `0L / 1L / 2+L` pixel-hole walls so a $345^\circ$ slightly-open `'o'` merges naturally with a $360^\circ$ closed `'o'`, splits impure compromise clusters (`IoU < 0.44`), merges near-duplicate medoids (`IoU >= 0.72`), and exports `canonical_strokes_mm` for **Full-Page Canonical `Gxx` Retro-Writing** in the Explorer.
 
 ### B. Paleographic Judge & Autonomous `--autotune` Loop (`scripts/autotune_ductus_loop.py`)
 To prevent Goodhart's Law (where raw pixel IoU rewards jagged multi-point zigzags or plugs tight loop eyes), `autotune_ductus_loop.py` evaluates 20 real Voynich glyphs (Scribes 1–5) and 8 real Seraphinianus cursive traps under a composite objective:
