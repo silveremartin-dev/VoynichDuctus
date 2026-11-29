@@ -2565,8 +2565,20 @@ def generate_explorer_html(
                 return;
             }}
             const nibRad = 40.0 * Math.PI / 180.0;
+            const cosNib = Math.cos(nibRad);
+            const sinNib = Math.sin(nibRad);
             const leftPts = [];
             const rightPts = [];
+
+            // 1. Initial 40° Chisel Attack Footprint (authentic medieval triangular nib landing tooth)
+            if (isVoynich && ptsYxw.length >= 2) {{
+                const [y0, x0, w0] = ptsYxw[0];
+                const wAtk = Math.max(1.3, (w0 || 3.0) * 0.50);
+                const atkX = x0 - wAtk * 0.70 * cosNib;
+                const atkY = y0 - wAtk * 0.85 * sinNib;
+                leftPts.push([atkX, atkY]);
+            }}
+
             for (let k = 0; k < ptsYxw.length; k++) {{
                 const [y, x, rawW] = ptsYxw[k];
                 const kPrev = Math.max(0, k - 1);
@@ -2574,14 +2586,25 @@ def generate_explorer_html(
                 const dy = ptsYxw[kNext][0] - ptsYxw[kPrev][0];
                 const dx = ptsYxw[kNext][1] - ptsYxw[kPrev][1];
                 const seg = Math.hypot(dy, dx);
-                let nx = 0, ny = 1, wEff = Math.max(1.1, rawW || 3.0);
+                let nx = 0, ny = 1, wEff = Math.max(1.2, rawW || 3.0);
                 if (seg > 1e-3) {{
                     nx = -dy / seg;
                     ny = dx / seg;
                     if (isVoynich) {{
                         const theta = Math.atan2(-dy, dx);
-                        const bevel = Math.max(0.42, Math.abs(Math.sin(theta - nibRad)));
-                        wEff = Math.max(1.15, wEff * (0.38 + 0.62 * bevel));
+                        const bevel = Math.max(0.38, Math.abs(Math.sin(theta - nibRad)));
+                        // Dynamic ballistic scribal pressure profile ("saccade de gestes"):
+                        // Downstrokes (pull stroke, dy > 0): muscular pull increases pressure (plein, +30%)
+                        // Ascending curves / loops (upward push, dy < 0): scribe relieves pressure ("on lève un peu") -> crisp délié (-25%)
+                        const downWeight = Math.max(-0.25, Math.min(0.35, (dy / seg) * 0.40));
+                        const pressure = 1.0 + downWeight;
+                        wEff = Math.max(1.20, wEff * (0.42 + 0.58 * bevel) * pressure);
+                        // Blend perpendicular normal with 40° fixed chisel edge vector
+                        const blendNx = 0.60 * nx + 0.40 * cosNib;
+                        const blendNy = 0.60 * ny - 0.40 * sinNib;
+                        const bLen = Math.hypot(blendNx, blendNy) || 1.0;
+                        nx = blendNx / bLen;
+                        ny = blendNy / bLen;
                     }}
                 }}
                 const hw = 0.48 * wEff;
@@ -2636,46 +2659,80 @@ def generate_explorer_html(
                 activeCatList.forEach(a => {{ archMap[a.type_id] = a; }});
                 const hasIso = Boolean(selectedWord || selectedGlyph || (archetypeFilterVal && archetypeFilterVal !== 'ALL'));
 
+                // Group glyphs by word for cursive ligature chaining (Codex Seraphinianus)
+                const glyphsByWord = {{}};
                 allG.forEach(g => {{
-                    if (!g.bbox || g.bbox.length < 4) return;
-                    const [gy0, gx0, gy1, gx1] = g.bbox;
-                    let isHighlighted = true;
-                    if (hasIso) {{
-                        if (archetypeFilterVal && archetypeFilterVal !== 'ALL') isHighlighted = (g.canonical_type === archetypeFilterVal);
-                        else if (selectedGlyph) isHighlighted = (g.glyph_id === selectedGlyph.glyph_id);
-                        else if (selectedWord) isHighlighted = (g.word_id === selectedWord.word_id);
-                    }}
-                    ctx.save();
-                    ctx.globalAlpha = (!hasIso || isHighlighted) ? 0.94 : 0.18;
-                    const drawCol = (hasIso && isHighlighted && selectedGlyph && g.glyph_id === selectedGlyph.glyph_id) ? '#9a3412' : inkCol;
+                    const wid = g.word_id || 'isolated';
+                    if (!glyphsByWord[wid]) glyphsByWord[wid] = [];
+                    glyphsByWord[wid].push(g);
+                }});
 
-                    if (canvasRenderMode === 'forger_canonical') {{
-                        const arch = archMap[g.canonical_type];
-                        const cStrokes = (arch && Array.isArray(arch.canonical_strokes_mm) && arch.canonical_strokes_mm.length > 0) ? arch.canonical_strokes_mm : null;
-                        if (cStrokes) {{
-                            const gcy = 0.5 * (gy0 + gy1) * scaleY;
-                            const gcx = 0.5 * (gx0 + gx1) * scaleX;
-                            const instSpanMm = Math.max(g.width_mm || 0, g.height_mm || 0, (Math.max(gx1 - gx0, gy1 - gy0) * scaleY) / pxPerMm);
-                            const archSpanMm = Math.max(0.6, arch.mean_width_mm || 0, arch.mean_height_mm || 0);
-                            // Fixed physical scale (Rule 2): zero arbitrary box-relative stretching!
-                            const sIso = 1.0;
-                            cStrokes.forEach(stMm => {{
-                                const ptsPx = stMm.map(p => [gcy + p[0] * sIso * pxPerMm, gcx + p[1] * sIso * pxPerMm, Math.max(1.2, p[2] * pxPerMm)]);
-                                drawForgerStrokeRibbon(ctx, ptsPx, drawCol, isVoynich);
-                            }});
-                        }} else if (Array.isArray(g.strokes)) {{
-                            g.strokes.forEach(st => {{
+                Object.values(glyphsByWord).forEach(wordGlyphs => {{
+                    wordGlyphs.sort((a, b) => ((a.bbox ? a.bbox[1] : 0) - (b.bbox ? b.bbox[1] : 0)));
+                    let lastWordExitPt = null;
+
+                    wordGlyphs.forEach(g => {{
+                        if (!g.bbox || g.bbox.length < 4) return;
+                        const [gy0, gx0, gy1, gx1] = g.bbox;
+                        let isHighlighted = true;
+                        if (hasIso) {{
+                            if (archetypeFilterVal && archetypeFilterVal !== 'ALL') isHighlighted = (g.canonical_type === archetypeFilterVal);
+                            else if (selectedGlyph) isHighlighted = (g.glyph_id === selectedGlyph.glyph_id);
+                            else if (selectedWord) isHighlighted = (g.word_id === selectedWord.word_id);
+                        }}
+                        ctx.save();
+                        ctx.globalAlpha = (!hasIso || isHighlighted) ? 0.94 : 0.18;
+                        const drawCol = (hasIso && isHighlighted && selectedGlyph && g.glyph_id === selectedGlyph.glyph_id) ? '#9a3412' : inkCol;
+
+                        let curFirstPt = null;
+                        let curLastPt = null;
+
+                        if (canvasRenderMode === 'forger_canonical') {{
+                            const arch = archMap[g.canonical_type];
+                            const cStrokes = (arch && Array.isArray(arch.canonical_strokes_mm) && arch.canonical_strokes_mm.length > 0) ? arch.canonical_strokes_mm : null;
+                            if (cStrokes) {{
+                                const gcy = 0.5 * (gy0 + gy1) * scaleY;
+                                const gcx = 0.5 * (gx0 + gx1) * scaleX;
+                                cStrokes.forEach(stMm => {{
+                                    const ptsPx = stMm.map(p => [gcy + p[0] * pxPerMm, gcx + p[1] * pxPerMm, Math.max(1.2, p[2] * pxPerMm)]);
+                                    if (ptsPx.length > 0) {{
+                                        if (!curFirstPt) curFirstPt = ptsPx[0];
+                                        curLastPt = ptsPx[ptsPx.length - 1];
+                                    }}
+                                    drawForgerStrokeRibbon(ctx, ptsPx, drawCol, isVoynich);
+                                }});
+                            }} else if (Array.isArray(g.strokes)) {{
+                                g.strokes.forEach(st => {{
+                                    const ptsPx = (st.points || []).map(p => [(gy0 + p[0]) * scaleY, (gx0 + p[1]) * scaleX, (p[2] || 2.5) * 0.5 * (scaleX + scaleY)]);
+                                    if (ptsPx.length > 0) {{
+                                        if (!curFirstPt) curFirstPt = ptsPx[0];
+                                        curLastPt = ptsPx[ptsPx.length - 1];
+                                    }}
+                                    drawForgerStrokeRibbon(ctx, ptsPx, drawCol, isVoynich);
+                                }});
+                            }}
+                        }} else {{
+                            (g.strokes || []).forEach(st => {{
                                 const ptsPx = (st.points || []).map(p => [(gy0 + p[0]) * scaleY, (gx0 + p[1]) * scaleX, (p[2] || 2.5) * 0.5 * (scaleX + scaleY)]);
+                                if (ptsPx.length > 0) {{
+                                    if (!curFirstPt) curFirstPt = ptsPx[0];
+                                    curLastPt = ptsPx[ptsPx.length - 1];
+                                }}
                                 drawForgerStrokeRibbon(ctx, ptsPx, drawCol, isVoynich);
                             }});
                         }}
-                    }} else {{
-                        (g.strokes || []).forEach(st => {{
-                            const ptsPx = (st.points || []).map(p => [(gy0 + p[0]) * scaleY, (gx0 + p[1]) * scaleX, (p[2] || 2.5) * 0.5 * (scaleX + scaleY)]);
-                            drawForgerStrokeRibbon(ctx, ptsPx, drawCol, isVoynich);
-                        }});
-                    }}
-                    ctx.restore();
+
+                        // Connect consecutive character archetypes in Seraphinianus words with smooth cursive ligatures
+                        if (!isVoynich && canvasRenderMode === 'forger_canonical' && lastWordExitPt && curFirstPt) {{
+                            const gapPx = Math.hypot(curFirstPt[0] - lastWordExitPt[0], curFirstPt[1] - lastWordExitPt[1]);
+                            if (gapPx < 4.2 * pxPerMm) {{
+                                const midPt = [0.5 * (lastWordExitPt[0] + curFirstPt[0]), 0.5 * (lastWordExitPt[1] + curFirstPt[1]), 2.2];
+                                drawForgerStrokeRibbon(ctx, [lastWordExitPt, midPt, curFirstPt], drawCol, false);
+                            }}
+                        }}
+                        if (curLastPt) lastWordExitPt = curLastPt;
+                        ctx.restore();
+                    }});
                 }});
 
                 // Watermark mode badge in top-left of virtual parchment
@@ -3883,30 +3940,60 @@ def generate_explorer_html(
                 cEl.height = H;
                 const ctx = cEl.getContext('2d');
                 drawVirtualParchmentBackground(ctx, W, H, isVoynich);
-                (childGlyphs || []).forEach(g => {{
+
+                const sortedWordGlyphs = (childGlyphs || []).slice().sort((a, b) => ((a.bbox ? a.bbox[1] : 0) - (b.bbox ? b.bbox[1] : 0)));
+                let lastExitPt = null;
+
+                sortedWordGlyphs.forEach(g => {{
                     if (!g.bbox) return;
                     const [gy0, gx0, gy1, gx1] = g.bbox;
+                    let curFirstPt = null;
+                    let curLastPt = null;
+
                     if (modeIdx === 1) {{
                         const arch = archMap[g.canonical_type];
                         const cSt = (arch && Array.isArray(arch.canonical_strokes_mm) && arch.canonical_strokes_mm.length > 0) ? arch.canonical_strokes_mm : null;
                         if (cSt) {{
                             const gcy = 0.5 * (gy0 + gy1) - oy;
                             const gcx = 0.5 * (gx0 + gx1) - ox;
-                            const instSpanMm = Math.max(g.width_mm || 0, g.height_mm || 0, Math.max(gx1 - gx0, gy1 - gy0) / pxPerMm);
-                            const archSpanMm = Math.max(0.6, arch.mean_width_mm || 0, arch.mean_height_mm || 0);
-                            // Fixed physical scale (Rule 2): zero arbitrary box-relative stretching!
-                            const sIso = 1.0;
                             cSt.forEach(stMm => {{
-                                const ptsPx = stMm.map(p => [gcy + p[0] * sIso * pxPerMm, gcx + p[1] * sIso * pxPerMm, Math.max(1.2, p[2] * pxPerMm)]);
+                                const ptsPx = stMm.map(p => [gcy + p[0] * pxPerMm, gcx + p[1] * pxPerMm, Math.max(1.2, p[2] * pxPerMm)]);
+                                if (ptsPx.length > 0) {{
+                                    if (!curFirstPt) curFirstPt = ptsPx[0];
+                                    curLastPt = ptsPx[ptsPx.length - 1];
+                                }}
                                 drawForgerStrokeRibbon(ctx, ptsPx, inkCol, isVoynich);
                             }});
-                            return;
+                        }} else if (Array.isArray(g.strokes)) {{
+                            g.strokes.forEach(st => {{
+                                const ptsPx = (st.points || []).map(p => [(gy0 - oy) + p[0], (gx0 - ox) + p[1], p[2] || 2.5]);
+                                if (ptsPx.length > 0) {{
+                                    if (!curFirstPt) curFirstPt = ptsPx[0];
+                                    curLastPt = ptsPx[ptsPx.length - 1];
+                                }}
+                                drawForgerStrokeRibbon(ctx, ptsPx, inkCol, isVoynich);
+                            }});
+                        }}
+                    }} else {{
+                        (g.strokes || []).forEach(st => {{
+                            const ptsPx = (st.points || []).map(p => [(gy0 - oy) + p[0], (gx0 - ox) + p[1], p[2] || 2.5]);
+                            if (ptsPx.length > 0) {{
+                                if (!curFirstPt) curFirstPt = ptsPx[0];
+                                curLastPt = ptsPx[ptsPx.length - 1];
+                            }}
+                            drawForgerStrokeRibbon(ctx, ptsPx, inkCol, isVoynich);
+                        }});
+                    }}
+
+                    // Connect consecutive cursive characters with ligatures on Codex Seraphinianus
+                    if (!isVoynich && modeIdx === 1 && lastExitPt && curFirstPt) {{
+                        const gapPx = Math.hypot(curFirstPt[0] - lastExitPt[0], curFirstPt[1] - lastExitPt[1]);
+                        if (gapPx < 4.2 * pxPerMm) {{
+                            const midPt = [0.5 * (lastExitPt[0] + curFirstPt[0]), 0.5 * (lastExitPt[1] + curFirstPt[1]), 2.2];
+                            drawForgerStrokeRibbon(ctx, [lastExitPt, midPt, curFirstPt], inkCol, false);
                         }}
                     }}
-                    (g.strokes || []).forEach(st => {{
-                        const ptsPx = (st.points || []).map(p => [(gy0 - oy) + p[0], (gx0 - ox) + p[1], p[2] || 2.5]);
-                        drawForgerStrokeRibbon(ctx, ptsPx, inkCol, isVoynich);
-                    }});
+                    if (curLastPt) lastExitPt = curLastPt;
                 }});
             }});
         }}

@@ -478,17 +478,15 @@ class ForgerGlyphComposer:
                 by_bg: Dict[int, List[Dict[str, Any]]] = {}
                 for ws in w_rec.get("word_strokes", []):
                     by_bg.setdefault(int(ws.get("body_group_id", 0)), []).append(ws)
-                g_by_bg: Dict[int, List[str]] = {}
-                for gs in w_rec.get("serafini_gestemes", []):
-                    g_by_bg.setdefault(int(gs.get("body_group_id", 0)), []).append(gs.get("gesteme_id", "M01"))
 
                 groups = []
                 for bg_id in sorted(by_bg.keys()):
                     sts = by_bg[bg_id]
+                    g_seq = [s.get("gesteme_id", "M01") for s in sts]
                     groups.append({
                         "strokes": sts,
-                        "gesteme_sequence": g_by_bg.get(bg_id, [s.get("gesteme_id", "M01") for s in sts]),
-                        "composition_rule": "serafini_cursive_ribbon",
+                        "gesteme_sequence": g_seq if g_seq else ["M01"],
+                        "composition_rule": "serafini_cursive_char",
                     })
                 w_rec["composed_glyph_groups"] = groups
             return
