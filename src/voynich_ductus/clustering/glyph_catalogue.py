@@ -577,17 +577,15 @@ class GlyphCatalogue:
         g["height_dmm"] = round(h_mm * 10.0, 1)
         g["width_dmm"] = round(w_mm * 10.0, 1)
 
-        if area_mm2 <= scale_calib.DOT_MAX_AREA_MM2 or (w_mm <= scale_calib.DOT_MAX_DIAMETER_MM and h_mm <= scale_calib.DOT_MAX_DIAMETER_MM):
+        if area_mm2 <= 0.40 or (w_mm <= 1.25 and h_mm <= scale_calib.TINY_MAX_HEIGHT_MM):
             g["loop_count"] = 0
-            return "PUNCTUATION_OR_SPECK"
+            return "TINY_SCRIPT__TINY"
 
         loops = GlyphCatalogue.count_glyph_loops(g, stroke_key=stroke_key)
 
         if area_mm2 >= 25.0 or h_mm >= 14.0 or w_mm >= 14.0:
             return f"DRAWING_DEBRIS_{min(2, loops)}L"
 
-        if area_mm2 < 0.40 or (w_mm <= 1.05 and h_mm <= scale_calib.TINY_MAX_HEIGHT_MM):
-            return "TINY_SCRIPT__TINY"
         if (gh >= 1.32 * gw or aspect <= 0.82) and h_mm >= scale_calib.TALL_GALLOWS_MIN_HEIGHT_MM * 0.92:
             return "TALL_GALLOWS__TALL"
         if aspect >= 1.35 and w_mm >= scale_calib.WIDE_BENCH_MIN_WIDTH_MM:
@@ -614,7 +612,7 @@ class GlyphCatalogue:
         debris_groups: Dict[str, List[int]] = {}
         raw_lexical: Dict[str, List[int]] = {}
         for tg, idxs in topo_groups.items():
-            if tg == "PUNCTUATION_OR_SPECK" or tg.startswith("DRAWING_DEBRIS"):
+            if tg.startswith("DRAWING_DEBRIS"):
                 debris_groups[tg] = idxs
             else:
                 raw_lexical[tg] = idxs
@@ -816,7 +814,7 @@ class GlyphCatalogue:
             if not idxs:
                 continue
             tg = c_glyphs[0].get("topology_group", "")
-            if tg == "PUNCTUATION_OR_SPECK" or tg.startswith("DRAWING_DEBRIS"):
+            if tg.startswith("DRAWING_DEBRIS"):
                 debris_lists.append(list(idxs))
             else:
                 lexical_lists.append(list(idxs))
@@ -833,58 +831,89 @@ class GlyphCatalogue:
             return 0.52 * cls._soft_canvas_iou(canv_fixed[i_a], canv_fixed[i_b]) + 0.48 * cls._soft_canvas_iou(canv_norm[i_a], canv_norm[i_b])
 
         splits_done = 0
-        for _round in range(2):
-            next_lexical: List[List[int]] = []
-            changed = False
-            for m_idxs in lexical_lists:
-                if len(m_idxs) < 12:
+        # For Seraphinianus, Luigi Serafini's script has a fixed alphabet; do not shatter emergent clusters!
+        # For Voynich, only split if there is genuine severe bimodal impurity (>= 48% failing IoU < 0.40 and size >= 24)
+        if not is_serafini:
+            for _round in range(1):
+                next_lexical: List[List[int]] = []
+                changed = False
+                for m_idxs in lexical_lists:
+                    if len(m_idxs) < 24:
+                        next_lexical.append(m_idxs)
+                        continue
+                    med_i = _medoid_global_idx(m_idxs)
+                    bad_cnt = sum(1 for gi in m_idxs if _pair_iou(gi, med_i) < 0.40)
+                    if bad_cnt >= max(10, int(round(0.48 * len(m_idxs)))):
+                        lbl2 = AgglomerativeClustering(n_clusters=2, metric="euclidean", linkage="ward").fit_predict(X_scaled[m_idxs])
+                        c0 = [m_idxs[k] for k in range(len(m_idxs)) if lbl2[k] == 0]
+                        c1 = [m_idxs[k] for k in range(len(m_idxs)) if lbl2[k] == 1]
+                        if len(c0) >= 8 and len(c1) >= 8:
+                            m0, m1 = _medoid_global_idx(c0), _medoid_global_idx(c1)
+                            if _pair_iou(m0, m1) < 0.48:
+                                next_lexical.append(c0)
+                                next_lexical.append(c1)
+                                splits_done += 1
+                                changed = True
+                                continue
                     next_lexical.append(m_idxs)
-                    continue
-                med_i = _medoid_global_idx(m_idxs)
-                bad_cnt = sum(1 for gi in m_idxs if _pair_iou(gi, med_i) < 0.44)
-                if bad_cnt >= max(5, int(round(0.22 * len(m_idxs)))):
-                    lbl2 = AgglomerativeClustering(n_clusters=2, metric="euclidean", linkage="ward").fit_predict(X_scaled[m_idxs])
-                    c0 = [m_idxs[k] for k in range(len(m_idxs)) if lbl2[k] == 0]
-                    c1 = [m_idxs[k] for k in range(len(m_idxs)) if lbl2[k] == 1]
-                    if len(c0) >= 5 and len(c1) >= 5:
-                        m0, m1 = _medoid_global_idx(c0), _medoid_global_idx(c1)
-                        if _pair_iou(m0, m1) < 0.66:
-                            next_lexical.append(c0)
-                            next_lexical.append(c1)
-                            splits_done += 1
-                            changed = True
-                            continue
-                next_lexical.append(m_idxs)
-            lexical_lists = next_lexical
-            if not changed:
-                break
+                lexical_lists = next_lexical
+                if not changed:
+                    break
 
-        # Pass 2: Near-Duplicate Medoid Merge (eliminates 345° vs 360° 'o' & twin archetypes!)
+        # Pass 2: Near-Duplicate Medoid Merge (eliminates duplicate dots, 8s, 9s, os, minims)
         merges_done = 0
         merged_any = True
         while merged_any and len(lexical_lists) >= 2:
             merged_any = False
             meds = [_medoid_global_idx(ml) for ml in lexical_lists]
             best_pair = None
-            best_iou = 0.72
+            best_iou = 0.54
             for i in range(len(lexical_lists)):
                 ga = glyphs[meds[i]]
                 ha = max(0.3, float(ga.get("height_mm", 2.0)))
                 wa = max(0.3, float(ga.get("width_mm", 2.0)))
                 sa = len(ga.get(stroke_key) or ga.get("strokes", []))
+                la = ga.get("loop_count", 0)
                 for j in range(i + 1, len(lexical_lists)):
                     gb = glyphs[meds[j]]
                     hb = max(0.3, float(gb.get("height_mm", 2.0)))
                     wb = max(0.3, float(gb.get("width_mm", 2.0)))
                     sb = len(gb.get(stroke_key) or gb.get("strokes", []))
-                    if max(ha / hb, hb / ha) > 1.28 or max(wa / wb, wb / wa) > 1.28 or abs(sa - sb) > 1:
+                    lb = gb.get("loop_count", 0)
+
+                    # Both are dots / tiny marks: merge immediately!
+                    if ha <= 1.35 and wa <= 1.35 and hb <= 1.35 and wb <= 1.35 and la == 0 and lb == 0:
+                        best_pair = (i, j)
+                        best_iou = 1.0
+                        break
+
+                    # Scale tolerance: up to 1.55 ratio (e.g. 2.4mm vs 3.5mm is normal variation)
+                    if max(ha / hb, hb / ha) > 1.55 or max(wa / wb, wb / wa) > 1.55:
                         continue
+                    if abs(sa - sb) > 1:
+                        continue
+
+                    # Loop compatibility: do not merge a 0-loop stick with a 2-loop or 3-loop figure!
+                    if (la == 0 and lb >= 1) or (lb == 0 and la >= 1):
+                        continue
+
                     iou_f = cls._soft_canvas_iou(canv_fixed[meds[i]], canv_fixed[meds[j]])
                     iou_n = cls._soft_canvas_iou(canv_norm[meds[i]], canv_norm[meds[j]])
-                    comb_iou = 0.55 * iou_f + 0.45 * iou_n
-                    if iou_f >= 0.70 and iou_n >= 0.72 and comb_iou > best_iou:
+                    comb_iou = 0.50 * iou_f + 0.50 * iou_n
+
+                    # Multi-loops (e.g. 8s with 2 vs 3 loops, or 9s): if shape matches, merge!
+                    if la >= 2 and lb >= 2:
+                        min_req = 0.50
+                    elif la == lb and la == 1:
+                        min_req = 0.52
+                    else:
+                        min_req = 0.56
+
+                    if (iou_n >= 0.52 or comb_iou >= min_req) and comb_iou > best_iou:
                         best_iou = comb_iou
                         best_pair = (i, j)
+                if best_pair is not None and best_iou == 1.0:
+                    break
             if best_pair is not None:
                 i, j = best_pair
                 lexical_lists[i] = lexical_lists[i] + lexical_lists[j]
@@ -944,12 +973,12 @@ class GlyphCatalogue:
             cluster_id_counter = 0
             non_debris_total = sum(
                 len(idxs) for tg, idxs in topo_groups.items()
-                if tg != "PUNCTUATION_OR_SPECK" and not tg.startswith("DRAWING_DEBRIS")
+                if not tg.startswith("DRAWING_DEBRIS")
             )
             effective_total = max(1, non_debris_total)
 
             for tg, indices in topo_groups.items():
-                if tg == "PUNCTUATION_OR_SPECK" or tg.startswith("DRAWING_DEBRIS") or len(indices) <= 2:
+                if tg.startswith("DRAWING_DEBRIS") or len(indices) <= 2:
                     raw_clusters.append((cluster_id_counter, indices, [glyphs[i] for i in indices]))
                     cluster_id_counter += 1
                     continue
@@ -973,7 +1002,7 @@ class GlyphCatalogue:
         def cluster_sort_key(item):
             c_glyphs = item[2]
             topo = c_glyphs[0].get("topology_group", "")
-            is_debris = 1 if (topo == "PUNCTUATION_OR_SPECK" or topo.startswith("DRAWING_DEBRIS")) else 0
+            is_debris = 1 if topo.startswith("DRAWING_DEBRIS") else 0
             return (is_debris, -len(c_glyphs))
 
         raw_clusters.sort(key=cluster_sort_key)

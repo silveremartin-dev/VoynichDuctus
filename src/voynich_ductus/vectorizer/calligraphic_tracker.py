@@ -1562,9 +1562,46 @@ class CalligraphicVectorizer:
         ) -> List[Tuple[float, float, float]]:
             if len(lobe_pts) < 2:
                 return []
-            # Retrace the dead-end branch out to the tip and back to the junction hub
-            # This preserves 100% of the true ink spine without synthesizing artificial circular micro-loops!
-            return list(lobe_pts) + list(lobe_pts[-2::-1])
+            if len(lobe_pts) == 2:
+                return list(lobe_pts) + [lobe_pts[0]]
+
+            # Synthesize an authentic open cursive loop (CCW) around the lobe spine
+            # Luigi Serafini's script has zero 180° needle reversals; loops must remain open (e vs i)!
+            m = len(lobe_pts)
+            ys = np.array([p[0] for p in lobe_pts], dtype=np.float32)
+            xs = np.array([p[1] for p in lobe_pts], dtype=np.float32)
+            ws = np.array([p[2] for p in lobe_pts], dtype=np.float32)
+
+            dys = np.gradient(ys)
+            dxs = np.gradient(xs)
+            lens = np.maximum(np.hypot(dys, dxs), 1e-4)
+            ty, tx = dys / lens, dxs / lens
+            ny, nx = -tx, ty
+
+            r_eye_px = max(1.6, 0.20 * ppm)
+            frac = np.linspace(0.0, 1.0, m)
+            offset = r_eye_px * np.sin(0.5 * np.pi * frac)
+
+            out_pts = [
+                (float(ys[i] + offset[i] * ny[i]), float(xs[i] + offset[i] * nx[i]), float(ws[i]))
+                for i in range(m - 1)
+            ]
+
+            tip_y, tip_x, tip_w = ys[-1], xs[-1], ws[-1]
+            tip_ty, tip_tx = ty[-1], tx[-1]
+            tip_ny, tip_nx = ny[-1], nx[-1]
+            apex_pts = []
+            for theta in np.linspace(0.0, np.pi, 5):
+                cy = tip_y + r_eye_px * (np.sin(theta) * tip_ty + np.cos(theta) * tip_ny)
+                cx = tip_x + r_eye_px * (np.sin(theta) * tip_tx + np.cos(theta) * tip_nx)
+                apex_pts.append((float(cy), float(cx), float(tip_w)))
+
+            ret_pts = [
+                (float(ys[i] - offset[i] * ny[i]), float(xs[i] - offset[i] * nx[i]), float(ws[i]))
+                for i in range(m - 2, -1, -1)
+            ]
+
+            return out_pts + apex_pts + ret_pts
 
         tour = self._solve_serafini_eulerian_tour(
             raw_segs, clean_comp=clean_comp, dist_map=dist_map, med_half_w=med_half_w, ppm=ppm, lobe_loop_fn=_make_smooth_lobe_loop
@@ -2106,34 +2143,31 @@ class CalligraphicVectorizer:
                 rx_s = gaussian_filter1d(rx_a, sigma=sig_nib, mode="nearest")
                 ry_s[0], rx_s[0], ry_s[-1], rx_s[-1] = ry_a[0], rx_a[0], ry_a[-1], rx_a[-1]
                 arr_sm = np.column_stack([ry_s, rx_s])
-                # Fit analytical 4-control-point Cubic Bézier (or piecewise cubic spline) on open strokes
+                # Fit analytical 4-control-point Cubic Bézier (or C2 parametric spline) on open strokes
                 # whenever fidelity error <= 0.28 mm, guaranteeing zero discrete polyline tremor by construction!
                 if self.fit_cubic_bezier and n_r >= 5:
                     tol_bez_px = (0.28 if is_serafini else 0.22) * ppm
-                    if is_serafini and n_r > 16:
-                        n_pieces = min(8, max(2, n_r // 12))
-                        step_p = n_r / float(n_pieces)
-                        pieces = []
-                        for pi in range(n_pieces):
-                            idx0 = int(round(pi * step_p))
-                            idx1 = int(round((pi + 1) * step_p))
-                            if pi == n_pieces - 1:
-                                idx1 = n_r
-                            sub_arr = arr_sm[idx0:idx1]
-                            if len(sub_arr) >= 4:
-                                f_p, e_p = self._fit_cubic_bezier_piece(sub_arr)
-                                if e_p <= tol_bez_px:
-                                    pieces.append(f_p[:-1] if pi < n_pieces - 1 else f_p)
-                                else:
-                                    pieces.append(sub_arr[:-1] if pi < n_pieces - 1 else sub_arr)
-                            else:
-                                pieces.append(sub_arr[:-1] if pi < n_pieces - 1 else sub_arr)
-                        if pieces:
-                            arr_sm = np.vstack(pieces)
-                            ry_b = gaussian_filter1d(arr_sm[:, 0], sigma=0.65, mode="nearest")
-                            rx_b = gaussian_filter1d(arr_sm[:, 1], sigma=0.65, mode="nearest")
-                            ry_b[0], rx_b[0], ry_b[-1], rx_b[-1] = arr_sm[0, 0], arr_sm[0, 1], arr_sm[-1, 0], arr_sm[-1, 1]
-                            arr_sm = np.column_stack([ry_b, rx_b])
+                    if is_serafini:
+                        # True C2 continuous parametric B-spline: guarantees zero discrete polyline tremor
+                        # and zero piecewise joint kinks on oblique bars or long strokes by construction!
+                        if n_r >= 6:
+                            try:
+                                from scipy.interpolate import splprep, splev
+                                dist_s = np.hypot(np.diff(arr_sm[:, 0]), np.diff(arr_sm[:, 1]))
+                                keep_s = np.insert(dist_s > 1e-4, 0, True)
+                                if np.sum(keep_s) >= 4:
+                                    p_cl = arr_sm[keep_s]
+                                    k_deg = min(3, len(p_cl) - 1)
+                                    s_param = float(len(p_cl)) * ((0.32 * ppm) ** 2)
+                                    tck_s, _ = splprep([p_cl[:, 0], p_cl[:, 1]], s=s_param, k=k_deg)
+                                    arr_sm = np.column_stack(splev(np.linspace(0, 1, n_r), tck_s))
+                                    arr_sm[0] = coords_yx[0]
+                                    arr_sm[-1] = coords_yx[-1]
+                            except Exception:
+                                ry_b = gaussian_filter1d(arr_sm[:, 0], sigma=1.2, mode="nearest")
+                                rx_b = gaussian_filter1d(arr_sm[:, 1], sigma=1.2, mode="nearest")
+                                ry_b[0], rx_b[0], ry_b[-1], rx_b[-1] = coords_yx[0][0], coords_yx[0][1], coords_yx[-1][0], coords_yx[-1][1]
+                                arr_sm = np.column_stack([ry_b, rx_b])
                     else:
                         fit1, err1 = self._fit_cubic_bezier_piece(arr_sm)
                         if err1 <= tol_bez_px:

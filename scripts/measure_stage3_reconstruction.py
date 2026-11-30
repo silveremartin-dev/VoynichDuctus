@@ -131,8 +131,8 @@ def evaluate_page_stage3(
                 inst_w_mm = max(0.6, (gb[3] - gb[1]) / px_per_mm)
                 arch_h_mm = max(0.6, float(arch.get("mean_height_mm", 2.0)))
                 arch_w_mm = max(0.6, float(arch.get("mean_width_mm", 1.8)))
-                sy = float(np.clip(inst_h_mm / arch_h_mm, 0.78, 1.28))
-                sx = float(np.clip(inst_w_mm / arch_w_mm, 0.78, 1.28))
+                sy = float(np.clip(inst_h_mm / arch_h_mm, 0.40, 2.20))
+                sx = float(np.clip(inst_w_mm / arch_w_mm, 0.40, 2.20))
                 scale_y_px = px_per_mm * sy
                 scale_x_px = px_per_mm * sx
 

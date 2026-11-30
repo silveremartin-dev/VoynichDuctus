@@ -2704,8 +2704,8 @@ def generate_explorer_html(
                                 const instWmm = Math.max(0.6, (gx1 - gx0) / pxPerMm);
                                 const archHmm = Math.max(0.6, arch.mean_height_mm || 2.0);
                                 const archWmm = Math.max(0.6, arch.mean_width_mm || 1.8);
-                                const sy = Math.min(1.28, Math.max(0.78, instHmm / archHmm));
-                                const sx = Math.min(1.28, Math.max(0.78, instWmm / archWmm));
+                                const sy = Math.min(2.20, Math.max(0.40, instHmm / archHmm));
+                                const sx = Math.min(2.20, Math.max(0.40, instWmm / archWmm));
                                 cStrokes.forEach(stMm => {{
                                     const ptsPx = stMm.map(p => [gcy + p[0] * pxPerMm * sy, gcx + p[1] * pxPerMm * sx, Math.max(1.2, p[2] * pxPerMm * 0.5 * (sy + sx))]);
                                     if (ptsPx.length > 0) {{
