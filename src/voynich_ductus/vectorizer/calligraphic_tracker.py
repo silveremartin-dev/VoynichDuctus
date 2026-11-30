@@ -1135,12 +1135,12 @@ class CalligraphicVectorizer:
                     i_crest = min(range(len(r_loop)), key=lambda k: r_loop[k][0] - 0.22 * r_loop[k][1])
                     loop_closed = r_loop[i_crest:] + r_loop[:i_crest] + [r_loop[i_crest]]
                     m_loop = self._rasterize_strokes_mask(
-                        [[(p[0], p[1], max(w_nib_mm * ppm * 1.15, p[2] * 1.25)) for p in loop_closed]],
+                        [[(p[0], p[1], max(w_nib_mm * ppm, p[2])) for p in loop_closed]],
                         (h, w),
-                        scale_w=1.22,
+                        scale_w=1.0,
                     )
                     rem_ink = clean_comp & (~m_loop)
-                    min_limb_px = max(4, int(round(0.14 * (ppm ** 2))))
+                    min_limb_px = max(3, int(round(0.08 * (ppm ** 2))))
                     if int(np.sum(rem_ink)) < min_limb_px:
                         raw_polylines = [loop_closed]
                         used_canonical_solver = True
@@ -1163,7 +1163,7 @@ class CalligraphicVectorizer:
                                 if self._humanist_anti_grain_cost_mm(l_pts, mm_per_px) > self._humanist_anti_grain_cost_mm(l_pts[::-1], mm_per_px) + 0.05:
                                     l_pts = l_pts[::-1]
                                 l_pts = self._extend_and_anchor_stroke(l_pts, clean_comp, dist_map, [loop_closed], med_half_w, ppm=ppm)
-                                if self._polyline_arc_mm(l_pts, mm_per_px) >= 0.48:
+                                if self._polyline_arc_mm(l_pts, mm_per_px) >= 0.30:
                                     limb_polys.append(l_pts)
                         if not limb_polys:
                             raw_polylines = [loop_closed]
@@ -1184,8 +1184,21 @@ class CalligraphicVectorizer:
                                         used_canonical_solver = True
                             if not used_canonical_solver:
                                 # Canonical 2-stroke 'a' (CCW left bowl + right top-to-bottom minim)
-                                raw_polylines = [loop_closed, lp0]
-                                used_canonical_solver = True
+                                lp0_cx = float(np.mean([p[1] for p in lp0]))
+                                loop_cx = float(np.mean([p[1] for p in r_loop]))
+                                if lp0_cx > loop_cx - 0.15 * ppm:
+                                    # lp0 is right minim: bowl is left crescent from crest (top) CCW to bottom
+                                    i_bot = max(range(len(r_loop)), key=lambda k: r_loop[k][0])
+                                    if i_bot > i_crest:
+                                        cresc_pts = r_loop[i_crest : i_bot + 1]
+                                    else:
+                                        cresc_pts = r_loop[i_crest:] + r_loop[: i_bot + 1]
+                                    if len(cresc_pts) >= 3:
+                                        raw_polylines = [cresc_pts, lp0]
+                                        used_canonical_solver = True
+                                if not used_canonical_solver:
+                                    raw_polylines = [loop_closed, lp0]
+                                    used_canonical_solver = True
                         else:
                             raw_polylines = [loop_closed] + limb_polys[: max(1, max_strokes - 1)]
                             used_canonical_solver = True
@@ -1549,34 +1562,9 @@ class CalligraphicVectorizer:
         ) -> List[Tuple[float, float, float]]:
             if len(lobe_pts) < 2:
                 return []
-            j_y, j_x = lobe_pts[0][0], lobe_pts[0][1]
-            t_y, t_x, t_w = lobe_pts[-1][0], lobe_pts[-1][1], lobe_pts[-1][2]
-            ay, ax = t_y - j_y, t_x - j_x
-            alen = math.hypot(ay, ax)
-            if alen < 0.24 * ppm:
-                return []
-            ey_l, ex_l = ay / alen, ax / alen
-            tn = math.hypot(tau_y, tau_x)
-            ny, nx = -ex_l, ey_l
-            if tn > 1e-4 and (ny * (tau_y / tn) + nx * (tau_x / tn)) < 0:
-                ny, nx = -ny, -nx
-            local_max_r = max(
-                float(dist_map[max(0, min(h - 1, int(round(p[0])))), max(0, min(w - 1, int(round(p[1]))))])
-                for p in lobe_pts
-            )
-            b_lat = max(0.32 * ppm, min(0.56 * ppm, 0.72 * local_max_r))
-            h_apex = alen + 0.14 * ppm
-            w_lp = max(1.15, min(t_w * 0.84, 1.18 * b_lat))
-            loop_pts: List[Tuple[float, float, float]] = []
-            n_steps = 14
-            for k_i in range(n_steps + 1):
-                phi = 2.0 * math.pi * float(k_i) / float(n_steps)
-                along_tau = b_lat * math.sin(phi)
-                along_lobe = 0.5 * h_apex * (1.0 - math.cos(phi))
-                py_l = float(np.clip(j_y + ny * along_tau + ey_l * along_lobe, 0.0, h - 1.0))
-                px_l = float(np.clip(j_x + nx * along_tau + ex_l * along_lobe, 0.0, w - 1.0))
-                loop_pts.append((py_l, px_l, w_lp))
-            return loop_pts
+            # Retrace the dead-end branch out to the tip and back to the junction hub
+            # This preserves 100% of the true ink spine without synthesizing artificial circular micro-loops!
+            return list(lobe_pts) + list(lobe_pts[-2::-1])
 
         tour = self._solve_serafini_eulerian_tour(
             raw_segs, clean_comp=clean_comp, dist_map=dist_map, med_half_w=med_half_w, ppm=ppm, lobe_loop_fn=_make_smooth_lobe_loop
@@ -2118,23 +2106,55 @@ class CalligraphicVectorizer:
                 rx_s = gaussian_filter1d(rx_a, sigma=sig_nib, mode="nearest")
                 ry_s[0], rx_s[0], ry_s[-1], rx_s[-1] = ry_a[0], rx_a[0], ry_a[-1], rx_a[-1]
                 arr_sm = np.column_stack([ry_s, rx_s])
-                # Fit analytical 4-control-point Cubic Bézier (or 2-segment cubic spline) on open Voynich strokes
-                # whenever fidelity error <= 0.22 mm, guaranteeing zero discrete polyline tremor by construction!
-                if self.fit_cubic_bezier and (not is_serafini) and n_r >= 5:
-                    tol_bez_px = 0.22 * ppm
-                    fit1, err1 = self._fit_cubic_bezier_piece(arr_sm)
-                    if err1 <= tol_bez_px:
-                        arr_sm = fit1
-                    elif n_r >= 9:
-                        mid_b = n_r // 2
-                        f_a, e_a = self._fit_cubic_bezier_piece(arr_sm[: mid_b + 1])
-                        f_b, e_b = self._fit_cubic_bezier_piece(arr_sm[mid_b:])
-                        if max(e_a, e_b) <= tol_bez_px:
-                            arr_sm = np.vstack([f_a[:-1], f_b])
-                            ry_b = gaussian_filter1d(arr_sm[:, 0], sigma=0.55, mode="nearest")
-                            rx_b = gaussian_filter1d(arr_sm[:, 1], sigma=0.55, mode="nearest")
+                # Fit analytical 4-control-point Cubic Bézier (or piecewise cubic spline) on open strokes
+                # whenever fidelity error <= 0.28 mm, guaranteeing zero discrete polyline tremor by construction!
+                if self.fit_cubic_bezier and n_r >= 5:
+                    tol_bez_px = (0.28 if is_serafini else 0.22) * ppm
+                    if is_serafini and n_r > 16:
+                        n_pieces = min(8, max(2, n_r // 12))
+                        step_p = n_r / float(n_pieces)
+                        pieces = []
+                        for pi in range(n_pieces):
+                            idx0 = int(round(pi * step_p))
+                            idx1 = int(round((pi + 1) * step_p))
+                            if pi == n_pieces - 1:
+                                idx1 = n_r
+                            sub_arr = arr_sm[idx0:idx1]
+                            if len(sub_arr) >= 4:
+                                f_p, e_p = self._fit_cubic_bezier_piece(sub_arr)
+                                if e_p <= tol_bez_px:
+                                    pieces.append(f_p[:-1] if pi < n_pieces - 1 else f_p)
+                                else:
+                                    pieces.append(sub_arr[:-1] if pi < n_pieces - 1 else sub_arr)
+                            else:
+                                pieces.append(sub_arr[:-1] if pi < n_pieces - 1 else sub_arr)
+                        if pieces:
+                            arr_sm = np.vstack(pieces)
+                            ry_b = gaussian_filter1d(arr_sm[:, 0], sigma=0.65, mode="nearest")
+                            rx_b = gaussian_filter1d(arr_sm[:, 1], sigma=0.65, mode="nearest")
                             ry_b[0], rx_b[0], ry_b[-1], rx_b[-1] = arr_sm[0, 0], arr_sm[0, 1], arr_sm[-1, 0], arr_sm[-1, 1]
                             arr_sm = np.column_stack([ry_b, rx_b])
+                    else:
+                        fit1, err1 = self._fit_cubic_bezier_piece(arr_sm)
+                        if err1 <= tol_bez_px:
+                            arr_sm = fit1
+                        elif n_r >= 9:
+                            mid_b = n_r // 2
+                            f_a, e_a = self._fit_cubic_bezier_piece(arr_sm[: mid_b + 1])
+                            f_b, e_b = self._fit_cubic_bezier_piece(arr_sm[mid_b:])
+                            if max(e_a, e_b) <= tol_bez_px:
+                                arr_sm = np.vstack([f_a[:-1], f_b])
+                                ry_b = gaussian_filter1d(arr_sm[:, 0], sigma=0.55, mode="nearest")
+                                rx_b = gaussian_filter1d(arr_sm[:, 1], sigma=0.55, mode="nearest")
+                                ry_b[0], rx_b[0], ry_b[-1], rx_b[-1] = arr_sm[0, 0], arr_sm[0, 1], arr_sm[-1, 0], arr_sm[-1, 1]
+                                arr_sm = np.column_stack([ry_b, rx_b])
+                if len(arr_sm) != n_r:
+                    orig_s = np.linspace(0.0, 1.0, len(arr_sm))
+                    target_s = np.linspace(0.0, 1.0, n_r)
+                    arr_sm = np.column_stack([
+                        np.interp(target_s, orig_s, arr_sm[:, 0]),
+                        np.interp(target_s, orig_s, arr_sm[:, 1]),
+                    ])
                 for i in range(n_r):
                     coords_yx[i] = [float(arr_sm[i, 0]), float(arr_sm[i, 1])]
 

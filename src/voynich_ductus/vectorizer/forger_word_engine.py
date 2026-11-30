@@ -412,82 +412,31 @@ class ForgerWordEngine:
                 "serafini_gestemes": [],
             }
 
-        # --- CODEX SERAPHINIANUS: Continuous Cursive Ribbons Split at Inter-Character Baseline Valleys ---
+        # --- CODEX SERAPHINIANUS: Continuous Cursive Ribbon + Detached Diacritics ---
         if self.is_serafini:
             lbl_cc, num_cc = label(support_mask, structure=np.ones((3, 3), dtype=bool))
-            # Split multi-character horizontal cursive words (`cw > max(3.8 mm, 1.08 * ch)`) at hole-safe
-            # baseline ink valleys, while keeping tall display/header capitals (`cw <= 1.08 * ch`) 100% intact!
-            char_masks: List[np.ndarray] = []
-            for cid in range(1, num_cc + 1):
-                ccm = (lbl_cc == cid)
-                ys_c, xs_c = np.where(ccm)
-                if len(xs_c) < 2:
-                    continue
-                x0_c, x1_c = int(xs_c.min()), int(xs_c.max()) + 1
-                y0_c, y1_c = int(ys_c.min()), int(ys_c.max()) + 1
-                cw_c = x1_c - x0_c
-                ch_c = y1_c - y0_c
-                max_single_w_px = max(3.80 * ppm, 1.08 * float(ch_c))
-                min_child_w_px = max(1.65 * ppm, 0.36 * float(ch_c))
-
-                if cw_c > max_single_w_px and cw_c >= int(round(2.1 * min_child_w_px)):
-                    hole_cols = np.any(holes_mask[:, x0_c:x1_c], axis=0)
-                    col_ink = np.sum(ink_field[:, x0_c:x1_c] * ccm[:, x0_c:x1_c], axis=0).astype(np.float32)
-                    sm_ink = gaussian_filter1d(col_ink, sigma=max(1.0, 0.16 * ppm))
-                    min_pitch = int(round(min_child_w_px))
-                    cand_cuts: List[int] = []
-                    for lx in range(min_pitch, cw_c - min_pitch):
-                        if hole_cols[lx]:
-                            continue
-                        if sm_ink[lx] <= sm_ink[lx - 1] and sm_ink[lx] <= sm_ink[lx + 1]:
-                            lp = float(np.max(sm_ink[max(0, lx - min_pitch) : lx]))
-                            rp = float(np.max(sm_ink[lx + 1 : min(cw_c, lx + min_pitch + 1)]))
-                            mp = min(lp, rp)
-                            raw_col_px = int(np.sum(ccm[:, x0_c + lx]))
-                            if mp > 0.35 and ((sm_ink[lx] / mp) <= 0.58 or raw_col_px <= max(2, int(round(0.68 * ppm)))):
-                                cand_cuts.append(lx)
-                    cand_cuts.sort(key=lambda lx: sm_ink[lx])
-                    kept_cuts: List[int] = []
-                    for lx in cand_cuts:
-                        if all(abs(lx - kx) >= min_pitch for kx in kept_cuts):
-                            kept_cuts.append(lx)
-                    kept_cuts.sort()
-                    if kept_cuts:
-                        pts_cut = [x0_c] + [x0_c + lx for lx in kept_cuts] + [x1_c]
-                        for ki in range(len(pts_cut) - 1):
-                            sub_slice = np.zeros_like(support_mask)
-                            sub_slice[:, pts_cut[ki] : pts_cut[ki + 1]] = ccm[:, pts_cut[ki] : pts_cut[ki + 1]]
-                            if np.any(sub_slice):
-                                char_masks.append(sub_slice)
-                        continue
-                char_masks.append(ccm)
-
-            # Attach supralinear/infralinear diacritic dots & circumflexes (`area <= 5.5 * w_nib^2`) onto their host body!
             w_nib_px = 0.42 * ppm
             bodies: List[np.ndarray] = []
             diacs: List[np.ndarray] = []
-            for cm_i in char_masks:
-                ys_i, xs_i = np.where(cm_i)
+            for cid in range(1, num_cc + 1):
+                ccm = (lbl_cc == cid)
+                ys_i, xs_i = np.where(ccm)
                 ai = len(xs_i)
+                if ai < 3:
+                    continue
                 hi = int(ys_i.max() - ys_i.min()) + 1
                 wi = int(xs_i.max() - xs_i.min()) + 1
-                if ai <= 5.8 * (w_nib_px ** 2) and max(hi, wi) <= 4.2 * w_nib_px:
-                    diacs.append(cm_i)
+                if ai <= 6.5 * (w_nib_px ** 2) and max(hi, wi) <= 4.5 * w_nib_px:
+                    diacs.append(ccm)
                 else:
-                    bodies.append(cm_i)
+                    bodies.append(ccm)
+
             if not bodies:
-                bodies = char_masks
+                bodies = diacs
                 diacs = []
-            for dm_i in diacs:
-                ys_d, xs_d = np.where(dm_i)
-                cx_d = float(np.mean(xs_d))
-                best_b = min(
-                    range(len(bodies)),
-                    key=lambda bi: abs(float(np.mean(np.where(bodies[bi])[1])) - cx_d),
-                )
-                bodies[best_b] = bodies[best_b] | dm_i
 
             bodies.sort(key=lambda bm: float(np.min(np.where(bm)[1])))
+            diacs.sort(key=lambda dm: float(np.min(np.where(dm)[1])))
 
             word_strokes: List[Dict[str, Any]] = []
             all_gestemes: List[Dict[str, Any]] = []
@@ -532,6 +481,43 @@ class ForgerWordEngine:
                 for gs_item in g_sub:
                     gs_item["body_group_id"] = b_idx
                 all_gestemes.extend(g_sub)
+
+            for d_idx, dm in enumerate(diacs):
+                ys_d, xs_d = np.where(dm)
+                dy0, dy1 = int(ys_d.min()), int(ys_d.max()) + 1
+                dx0, dx1 = int(xs_d.min()), int(xs_d.max()) + 1
+                sub_dm = dm[dy0:dy1, dx0:dx1]
+                sts_d = self.cal_tracker.extract_calligraphic_ductus(
+                    sub_dm, single_stroke_mode=True, max_strokes=1, scale_calib=scale_calib
+                )
+                for s in sts_d:
+                    w_pts = [(p[0] + dy0, p[1] + dx0, p[2]) for p in s.get("points", [])]
+                    arc_mm = CalligraphicVectorizer._polyline_arc_mm(w_pts, mm_per_px)
+                    mean_w = float(np.mean([p[2] for p in w_pts])) if w_pts else w_nib_px
+                    ws_dict = {
+                        "stroke_id": f"fg_s{len(word_strokes):02d}",
+                        "order_index": len(word_strokes),
+                        "body_group_id": len(bodies) + d_idx,
+                        "points": w_pts,
+                        "length": float(len(w_pts)),
+                        "length_mm": round(arc_mm, 3),
+                        "start": (w_pts[0][0], w_pts[0][1]),
+                        "end": (w_pts[-1][0], w_pts[-1][1]),
+                        "nib_angle_deg": self.nib_angle_deg,
+                        "mean_width": round(mean_w, 2),
+                        "mean_width_mm": round(mean_w * mm_per_px, 3),
+                        "is_impact": True,
+                        "is_dot": True,
+                        "is_diacritic": True,
+                        "px_per_mm": ppm,
+                    }
+                    word_strokes.append(ws_dict)
+                    all_gestemes.append({
+                        "points": w_pts,
+                        "is_diacritic": True,
+                        "body_group_id": len(bodies) + d_idx,
+                        "px_per_mm": ppm,
+                    })
 
             return {
                 "word_strokes": word_strokes,
@@ -629,9 +615,9 @@ class ForgerWordEngine:
         word_strokes: List[Dict[str, Any]] = []
         residual = ink_field.copy()
 
-        # Adaptive physical stroke budget based on word width (allowing long words to retain all characters)
+        # Adaptive physical stroke budget based on word width and height
         word_w_mm = W * mm_per_px
-        max_word_strokes = max(3, int(round(1.65 * (word_w_mm / 1.10) + 1.5)))
+        max_word_strokes = max(4, int(round(2.2 * (word_w_mm / 1.10) + 2.0)))
 
         for reg_idx, reg_m in enumerate(work_regions):
             ys_r, xs_r = np.where(reg_m)
@@ -640,7 +626,7 @@ class ForgerWordEngine:
             sub_m = reg_m[ry0:ry1, rx0:rx1]
             reg_w_mm = (rx1 - rx0) * mm_per_px
             reg_h_mm = (ry1 - ry0) * mm_per_px
-            budget = max(2, min(6, int(round(reg_w_mm / 0.85) + 1)))
+            budget = max(2, min(6, int(round(max(reg_w_mm, reg_h_mm) / 0.70) + 1)))
             sts = self.cal_tracker.extract_calligraphic_ductus(
                 sub_m, single_stroke_mode=False, max_strokes=budget, scale_calib=scale_calib
             )
@@ -691,32 +677,43 @@ class ForgerWordEngine:
 
         # --- CLOSED-LOOP RESIDUAL REFINEMENT PASS ---
         # Inspect unexplained ink on support_mask and recover any missed letter strokes
-        min_u_px = max(6, int(round(0.12 * (ppm ** 2))))
-        for _refine_iter in range(2):
-            rendered_cov = np.zeros_like(support_mask, dtype=bool)
+        min_u_px = max(5, int(round(0.08 * (ppm ** 2))))
+        ones_3 = np.ones((3, 3), dtype=np.uint8)
+        for _refine_iter in range(1):
+            rendered_cov = np.zeros(support_mask.shape, dtype=np.uint8)
             for wst in word_strokes:
                 for pt in wst.get("points", []):
-                    cv2.circle(rendered_cov.view(np.uint8), (int(round(pt[1])), int(round(pt[0]))), max(1, int(round(0.5 * pt[2]))), 1, -1)
+                    cv2.circle(rendered_cov, (int(round(pt[1])), int(round(pt[0]))), max(1, int(round(0.55 * pt[2] * 1.35))), 1, -1)
                 pts_arr = wst.get("points", [])
                 for k in range(len(pts_arr) - 1):
                     p1 = (int(round(pts_arr[k][1])), int(round(pts_arr[k][0])))
                     p2 = (int(round(pts_arr[k+1][1])), int(round(pts_arr[k+1][0])))
-                    th = max(1, int(round(0.5 * (pts_arr[k][2] + pts_arr[k+1][2]))))
-                    cv2.line(rendered_cov.view(np.uint8), p1, p2, 1, th)
+                    th = max(2, int(round(0.55 * (pts_arr[k][2] + pts_arr[k+1][2]) * 1.35)))
+                    cv2.line(rendered_cov, p1, p2, 1, th)
 
-            unexp_mask = support_mask & (~rendered_cov)
+            unexp_mask = support_mask & (rendered_cov == 0)
             if int(np.sum(unexp_mask)) < min_u_px:
                 break
             lbl_u, num_u = label(unexp_mask, structure=np.ones((3, 3), dtype=bool))
-            added_u = 0
+            if num_u == 0:
+                break
+            cand_u = []
             for uid in range(1, num_u + 1):
+                area_u = int(np.sum(lbl_u == uid))
+                if area_u >= min_u_px:
+                    cand_u.append((uid, area_u))
+            cand_u.sort(key=lambda t: -t[1])
+            added_u = 0
+            for uid, _area in cand_u[:4]:
                 um = (lbl_u == uid)
-                if int(np.sum(um)) < min_u_px:
+                grow_u = max(1, int(round(0.20 * ppm)))
+                um_grown = (cv2.dilate(um.astype(np.uint8), ones_3, iterations=grow_u) > 0) & support_mask
+                ys_u, xs_u = np.where(um_grown)
+                if len(ys_u) < 4:
                     continue
-                ys_u, xs_u = np.where(um)
                 uy0, uy1 = int(ys_u.min()), int(ys_u.max()) + 1
                 ux0, ux1 = int(xs_u.min()), int(xs_u.max()) + 1
-                sub_u = um[uy0:uy1, ux0:ux1]
+                sub_u = um_grown[uy0:uy1, ux0:ux1]
                 u_sts = self.cal_tracker.extract_calligraphic_ductus(
                     sub_u, single_stroke_mode=False, max_strokes=2, scale_calib=scale_calib
                 )

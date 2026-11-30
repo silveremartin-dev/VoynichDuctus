@@ -2560,7 +2560,7 @@ def generate_explorer_html(
             if (ptsYxw.length === 1) {{
                 const [py, px, pw] = ptsYxw[0];
                 ctx.beginPath();
-                ctx.arc(px, py, Math.max(1.1, (pw || 3.0) * 0.48), 0, Math.PI * 2);
+                ctx.arc(px, py, Math.max(1.2, (pw || 3.0) * (isVoynich ? 0.75 : 0.55)), 0, Math.PI * 2);
                 ctx.fill();
                 return;
             }}
@@ -2573,7 +2573,7 @@ def generate_explorer_html(
             // 1. Initial 40° Chisel Attack Footprint (authentic medieval triangular nib landing tooth)
             if (isVoynich && ptsYxw.length >= 2) {{
                 const [y0, x0, w0] = ptsYxw[0];
-                const wAtk = Math.max(1.3, (w0 || 3.0) * 0.50);
+                const wAtk = Math.max(1.5, (w0 || 3.0) * 0.70);
                 const atkX = x0 - wAtk * 0.70 * cosNib;
                 const atkY = y0 - wAtk * 0.85 * sinNib;
                 leftPts.push([atkX, atkY]);
@@ -2586,28 +2586,25 @@ def generate_explorer_html(
                 const dy = ptsYxw[kNext][0] - ptsYxw[kPrev][0];
                 const dx = ptsYxw[kNext][1] - ptsYxw[kPrev][1];
                 const seg = Math.hypot(dy, dx);
-                let nx = 0, ny = 1, wEff = Math.max(1.2, rawW || 3.0);
+                let nx = 0, ny = 1;
+                let wEff = Math.max(2.8, (rawW || 3.0) * (isVoynich ? 1.85 : 1.25));
                 if (seg > 1e-3) {{
                     nx = -dy / seg;
                     ny = dx / seg;
                     if (isVoynich) {{
                         const theta = Math.atan2(-dy, dx);
-                        const bevel = Math.max(0.38, Math.abs(Math.sin(theta - nibRad)));
-                        // Dynamic ballistic scribal pressure profile ("saccade de gestes"):
-                        // Downstrokes (pull stroke, dy > 0): muscular pull increases pressure (plein, +30%)
-                        // Ascending curves / loops (upward push, dy < 0): scribe relieves pressure ("on lève un peu") -> crisp délié (-25%)
-                        const downWeight = Math.max(-0.25, Math.min(0.35, (dy / seg) * 0.40));
-                        const pressure = 1.0 + downWeight;
-                        wEff = Math.max(1.20, wEff * (0.42 + 0.58 * bevel) * pressure);
+                        const bevel = Math.max(0.68, Math.abs(Math.sin(theta - nibRad)));
+                        const downWeight = Math.max(-0.15, Math.min(0.25, (dy / seg) * 0.30));
+                        wEff = wEff * bevel * (1.0 + downWeight);
                         // Blend perpendicular normal with 40° fixed chisel edge vector
-                        const blendNx = 0.60 * nx + 0.40 * cosNib;
-                        const blendNy = 0.60 * ny - 0.40 * sinNib;
+                        const blendNx = 0.70 * nx + 0.30 * cosNib;
+                        const blendNy = 0.70 * ny - 0.30 * sinNib;
                         const bLen = Math.hypot(blendNx, blendNy) || 1.0;
                         nx = blendNx / bLen;
                         ny = blendNy / bLen;
                     }}
                 }}
-                const hw = 0.48 * wEff;
+                const hw = (isVoynich ? 0.52 : 0.50) * wEff;
                 leftPts.push([x + nx * hw, y + ny * hw]);
                 rightPts.push([x - nx * hw, y - ny * hw]);
             }}
@@ -2616,6 +2613,16 @@ def generate_explorer_html(
             for (let k = 1; k < leftPts.length; k++) ctx.lineTo(leftPts[k][0], leftPts[k][1]);
             for (let k = rightPts.length - 1; k >= 0; k--) ctx.lineTo(rightPts[k][0], rightPts[k][1]);
             ctx.closePath();
+            ctx.fill();
+
+            // Round nib caps at start and end endpoints for complete calque ink coverage
+            const [yS, xS, wS] = ptsYxw[0];
+            ctx.beginPath();
+            ctx.arc(xS, yS, Math.max(1.2, (wS || 3.0) * (isVoynich ? 0.85 : 0.55)), 0, Math.PI * 2);
+            ctx.fill();
+            const [yE, xE, wE] = ptsYxw[ptsYxw.length - 1];
+            ctx.beginPath();
+            ctx.arc(xE, yE, Math.max(1.2, (wE || 3.0) * (isVoynich ? 0.85 : 0.55)), 0, Math.PI * 2);
             ctx.fill();
         }}
 
@@ -2725,9 +2732,12 @@ def generate_explorer_html(
                         // Connect consecutive character archetypes in Seraphinianus words with smooth cursive ligatures
                         if (!isVoynich && canvasRenderMode === 'forger_canonical' && lastWordExitPt && curFirstPt) {{
                             const gapPx = Math.hypot(curFirstPt[0] - lastWordExitPt[0], curFirstPt[1] - lastWordExitPt[1]);
-                            if (gapPx < 4.2 * pxPerMm) {{
-                                const midPt = [0.5 * (lastWordExitPt[0] + curFirstPt[0]), 0.5 * (lastWordExitPt[1] + curFirstPt[1]), 2.2];
-                                drawForgerStrokeRibbon(ctx, [lastWordExitPt, midPt, curFirstPt], drawCol, false);
+                            if (gapPx < 8.5 * pxPerMm) {{
+                                const dxL = curFirstPt[1] - lastWordExitPt[1];
+                                const dyL = curFirstPt[0] - lastWordExitPt[0];
+                                const c1 = [lastWordExitPt[0] + 0.15 * dyL, lastWordExitPt[1] + 0.40 * dxL, (lastWordExitPt[2] || 2.5)];
+                                const c2 = [curFirstPt[0] - 0.15 * dyL, curFirstPt[1] - 0.40 * dxL, (curFirstPt[2] || 2.5)];
+                                drawForgerStrokeRibbon(ctx, [lastWordExitPt, c1, c2, curFirstPt], drawCol, false);
                             }}
                         }}
                         if (curLastPt) lastWordExitPt = curLastPt;
@@ -3988,9 +3998,12 @@ def generate_explorer_html(
                     // Connect consecutive cursive characters with ligatures on Codex Seraphinianus
                     if (!isVoynich && modeIdx === 1 && lastExitPt && curFirstPt) {{
                         const gapPx = Math.hypot(curFirstPt[0] - lastExitPt[0], curFirstPt[1] - lastExitPt[1]);
-                        if (gapPx < 4.2 * pxPerMm) {{
-                            const midPt = [0.5 * (lastExitPt[0] + curFirstPt[0]), 0.5 * (lastExitPt[1] + curFirstPt[1]), 2.2];
-                            drawForgerStrokeRibbon(ctx, [lastExitPt, midPt, curFirstPt], inkCol, false);
+                        if (gapPx < 8.5 * pxPerMm) {{
+                            const dxL = curFirstPt[1] - lastExitPt[1];
+                            const dyL = curFirstPt[0] - lastExitPt[0];
+                            const c1 = [lastExitPt[0] + 0.15 * dyL, lastExitPt[1] + 0.40 * dxL, (lastExitPt[2] || 2.5)];
+                            const c2 = [curFirstPt[0] - 0.15 * dyL, curFirstPt[1] - 0.40 * dxL, (curFirstPt[2] || 2.5)];
+                            drawForgerStrokeRibbon(ctx, [lastExitPt, c1, c2, curFirstPt], inkCol, false);
                         }}
                     }}
                     if (curLastPt) lastExitPt = curLastPt;
