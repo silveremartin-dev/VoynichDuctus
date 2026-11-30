@@ -2700,8 +2700,14 @@ def generate_explorer_html(
                             if (cStrokes) {{
                                 const gcy = 0.5 * (gy0 + gy1) * scaleY;
                                 const gcx = 0.5 * (gx0 + gx1) * scaleX;
+                                const instHmm = Math.max(0.6, (gy1 - gy0) / pxPerMm);
+                                const instWmm = Math.max(0.6, (gx1 - gx0) / pxPerMm);
+                                const archHmm = Math.max(0.6, arch.mean_height_mm || 2.0);
+                                const archWmm = Math.max(0.6, arch.mean_width_mm || 1.8);
+                                const sy = Math.min(1.28, Math.max(0.78, instHmm / archHmm));
+                                const sx = Math.min(1.28, Math.max(0.78, instWmm / archWmm));
                                 cStrokes.forEach(stMm => {{
-                                    const ptsPx = stMm.map(p => [gcy + p[0] * pxPerMm, gcx + p[1] * pxPerMm, Math.max(1.2, p[2] * pxPerMm)]);
+                                    const ptsPx = stMm.map(p => [gcy + p[0] * pxPerMm * sy, gcx + p[1] * pxPerMm * sx, Math.max(1.2, p[2] * pxPerMm * 0.5 * (sy + sx))]);
                                     if (ptsPx.length > 0) {{
                                         if (!curFirstPt) curFirstPt = ptsPx[0];
                                         curLastPt = ptsPx[ptsPx.length - 1];

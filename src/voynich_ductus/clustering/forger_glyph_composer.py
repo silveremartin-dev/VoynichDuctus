@@ -456,6 +456,84 @@ class ForgerGlyphComposer:
         return float(np.min(surf_d)) * mm_per_px
 
     @classmethod
+    def split_serafini_stroke_into_characters(
+        cls,
+        st: Dict[str, Any],
+        ppm: float,
+        min_char_w_mm: float = 1.10,
+    ) -> List[Dict[str, Any]]:
+        """
+        Splits a continuous cursive stroke into character units at baseline ligature valleys.
+        A ligature valley occurs where:
+          1. The stroke reaches near the lower baseline of the word (high Y in image coordinates).
+          2. The stroke moves from left to right (X increases).
+          3. The stroke transitions from downward (entering foot) to upward/forward (exiting to next letter).
+          4. Horizontal distance from previous split is >= min_char_w_mm.
+        """
+        pts = st.get("points", [])
+        if not pts or len(pts) < 8 or st.get("is_diacritic", False) or st.get("is_impact", False):
+            return [st]
+
+        mm_per_px = 1.0 / max(1e-4, ppm)
+        arr = np.array(pts, dtype=np.float32)
+        ys = arr[:, 0]
+        xs = arr[:, 1]
+        N = len(pts)
+
+        span_x_mm = (xs.max() - xs.min()) * mm_per_px
+        if span_x_mm < min_char_w_mm * 1.5:
+            return [st]
+
+        base_y = float(np.percentile(ys, 75))
+        splits = [0]
+        last_split_x = xs[0]
+
+        for i in range(3, N - 3):
+            if ys[i] < base_y - 0.40 * ppm:
+                continue
+            dx_local = xs[i + 2] - xs[i - 2]
+            if dx_local <= 0.2:
+                continue
+            is_peak_y = (
+                ys[i] >= ys[i - 1] and ys[i] >= ys[i + 1] and
+                ys[i] >= ys[i - 2] and ys[i] >= ys[i + 2]
+            )
+            if not is_peak_y:
+                continue
+
+            dx_from_last_mm = (xs[i] - last_split_x) * mm_per_px
+            dx_to_end_mm = (xs[-1] - xs[i]) * mm_per_px
+            if dx_from_last_mm >= min_char_w_mm and dx_to_end_mm >= min_char_w_mm:
+                splits.append(i)
+                last_split_x = xs[i]
+
+        splits.append(N)
+        if len(splits) <= 2:
+            return [st]
+
+        sub_strokes = []
+        for k in range(len(splits) - 1):
+            idx0, idx1 = splits[k], splits[k + 1]
+            sub_pts = pts[idx0:idx1]
+            if len(sub_pts) < 2:
+                continue
+            arc_mm = float(np.sum(np.hypot(
+                np.diff([p[0] for p in sub_pts]),
+                np.diff([p[1] for p in sub_pts]),
+            ))) * mm_per_px
+            st_copy = dict(st)
+            st_copy["stroke_id"] = f"{st.get('stroke_id', 's')}_c{k:02d}"
+            st_copy["order_index"] = k
+            st_copy["points"] = sub_pts
+            st_copy["length"] = float(len(sub_pts))
+            st_copy["length_mm"] = round(arc_mm, 3)
+            st_copy["start"] = (sub_pts[0][0], sub_pts[0][1])
+            st_copy["end"] = (sub_pts[-1][0], sub_pts[-1][1])
+            sub_strokes.append(st_copy)
+
+        return sub_strokes if sub_strokes else [st]
+
+    @classmethod
     def compose_corpus_glyphs_mdl(
         cls,
         word_results: List[Dict[str, Any]],
@@ -464,7 +542,8 @@ class ForgerGlyphComposer:
         """
         Composes elementary Forger strokes into clean, disentangled glyph groups (`composed_glyphs`)
         across all `word_results` in-place:
-          - **Codex Seraphinianus**: Keeps continuous cursive character bodies + attached diacritics intact.
+          - **Codex Seraphinianus**: Splits continuous cursive word ribbons into individual character
+            units at baseline ligature transitions, while keeping detached diacritics intact.
           - **Voynich Manuscript**:
             1. Occam's Razor Benched-Gallows Disentanglement (`cth -> ch + t`, `ckh -> ch + k`):
                isolates tall gallows stems + upper heads from low x-height flanking benches.
@@ -475,19 +554,27 @@ class ForgerGlyphComposer:
         """
         if is_serafini:
             for w_rec in word_results:
-                by_bg: Dict[int, List[Dict[str, Any]]] = {}
-                for ws in w_rec.get("word_strokes", []):
-                    by_bg.setdefault(int(ws.get("body_group_id", 0)), []).append(ws)
-
+                ppm = float(w_rec.get("px_per_mm", 11.0))
                 groups = []
-                for bg_id in sorted(by_bg.keys()):
-                    sts = by_bg[bg_id]
-                    g_seq = [s.get("gesteme_id", "M01") for s in sts]
-                    groups.append({
-                        "strokes": sts,
-                        "gesteme_sequence": g_seq if g_seq else ["M01"],
-                        "composition_rule": "serafini_cursive_char",
-                    })
+                for ws in w_rec.get("word_strokes", []):
+                    if ws.get("is_diacritic", False):
+                        groups.append({
+                            "strokes": [ws],
+                            "gesteme_sequence": [ws.get("gesteme_id", "M11")],
+                            "composition_rule": "serafini_diacritic",
+                        })
+                    else:
+                        sub_chars = cls.split_serafini_stroke_into_characters(ws, ppm=ppm)
+                        for sc in sub_chars:
+                            groups.append({
+                                "strokes": [sc],
+                                "gesteme_sequence": [sc.get("gesteme_id", "M01")],
+                                "composition_rule": "serafini_cursive_char",
+                            })
+                groups.sort(
+                    key=lambda g: float(np.min([p[1] for s in g["strokes"] for p in s.get("points", [])]))
+                    if any(s.get("points") for s in g["strokes"]) else 0.0
+                )
                 w_rec["composed_glyph_groups"] = groups
             return
 
@@ -700,9 +787,9 @@ class ForgerGlyphComposer:
                     })
                     assigned[oh_idx] = True
 
-            # Occam's Envelope Ceiling: A Voynich word cannot exceed max(1, ceil(W_mm / 0.85)) characters!
+            # Occam's Envelope Ceiling: A Voynich word cannot exceed max(1, ceil(W_mm / 1.35)) characters!
             word_w_mm = (max(infos[i]["raw_x1"] for i in range(n_s)) - min(infos[i]["raw_x0"] for i in range(n_s))) * mm_per_px
-            max_word_glyphs = max(1, int(math.ceil(word_w_mm / 0.85)))
+            max_word_glyphs = max(1, int(math.ceil(word_w_mm / 1.35)))
             while len(word_groups) > max_word_glyphs:
                 best_merge_i = None
                 best_merge_clr = 99.0
