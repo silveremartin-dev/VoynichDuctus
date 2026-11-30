@@ -183,12 +183,22 @@ def test_voynich_humanist_ccw_loop_and_upward_n_finial():
     cal = MetricScaleCalibration(manuscript_type="voynich", custom_px_per_mm=ppm)
     vec = CalligraphicVectorizer(nib_angle_deg=40.0)
 
-    # 1. Closed 'o' ring
+    # 1. Closed 'o' ring in Voynich: authentic split quill executes in 2 downstrokes
+    # (Stroke 1: Left crescent downstroke; Stroke 2: Right closing arc downstroke)
     o_mask = np.zeros((36, 36), dtype=np.uint8)
     cv2.circle(o_mask, (18, 18), 10, 1, 4)
     st_o = vec.extract_calligraphic_ductus(o_mask > 0, scale_calib=cal)
-    assert len(st_o) == 1
-    assert CalligraphicVectorizer._signed_ring_area_xy(st_o[0]["points"]) < 0.0
+    assert len(st_o) == 2
+    assert any(s.get("is_crescent") is True for s in st_o)
+    assert any(s.get("is_right_arc") is True for s in st_o)
+    # Both strokes execute top-to-bottom (descending pen travel):
+    for s in st_o:
+        assert s["points"][-1][0] > s["points"][0][0]
+
+    # In continuous cursive (Seraphinianus mode), closed loops execute as 1 unbroken tour:
+    st_o_serafini = vec.extract_calligraphic_ductus(o_mask > 0, scale_calib=cal, single_stroke_mode=True)
+    assert len(st_o_serafini) == 1
+    assert abs(CalligraphicVectorizer._signed_ring_area_xy(st_o_serafini[0]["points"])) > 50.0
 
     # 2. Scribe-1 EVA '[n]' (slanted minim top-left -> bottom-right -> curve up & back left above minim)
     n_mask = np.zeros((48, 54), dtype=np.uint8)

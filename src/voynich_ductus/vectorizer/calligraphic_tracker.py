@@ -317,6 +317,7 @@ class CalligraphicVectorizer:
         single_stroke_mode: bool = False,
         max_strokes: Optional[int] = None,
         scale_calib: Optional["MetricScaleCalibration"] = None,
+        is_serafini: Optional[bool] = None,
     ) -> List[Dict[str, Any]]:
         """
         Derenders a 2D binary ink mask into biomechanically ordered `(y, x, width_px)` strokes
@@ -324,6 +325,9 @@ class CalligraphicVectorizer:
         """
         if binary_mask is None or not np.any(binary_mask):
             return []
+
+        if is_serafini is None:
+            is_serafini = bool(single_stroke_mode)
 
         mask_bool = binary_mask.astype(bool)
         if scale_calib is None:
@@ -438,7 +442,7 @@ class CalligraphicVectorizer:
                 ppm=ppm,
                 w_nib_mm=w_nib_mm,
                 max_strokes=rem_budget,
-                is_serafini=False,
+                is_serafini=is_serafini,
                 is_macro=is_macro,
                 graph_ext=graph_ext,
             )
@@ -448,7 +452,7 @@ class CalligraphicVectorizer:
             return [self._make_impact_stroke(pts_all, 0, ppm, w_nib_mm)]
 
         # Solve global minimum biomechanical action sequencing (top-left entry + quill pull prior + minimum air-travel)
-        ordered = self._order_strokes_minimum_action(raw_stroke_dicts, mask_bool.shape, ppm=ppm)
+        ordered = self._order_strokes_minimum_action(raw_stroke_dicts, mask_bool.shape, ppm=ppm, is_serafini=is_serafini)
         return ordered[:stroke_limit]
 
     def _clean_pinholes_and_get_holes(
@@ -1817,10 +1821,13 @@ class CalligraphicVectorizer:
         strokes: List[Dict[str, Any]],
         shape: Tuple[int, int],
         ppm: float,
+        is_serafini: bool = False,
     ) -> List[Dict[str, Any]]:
         """
         Solves exact minimum biomechanical action across all `K <= 4` Voynich Humanist Cursive strokes:
-        - Closed pure loops rotate Counter-Clockwise starting at their ~1-o'clock crest.
+        - On Voynich, closed round bowls ('o') decompose into their 2 physical Humanist strokes:
+          Stroke 1: Left descending crescent (attack at ~11h, downstroke plein, délié to ~6h).
+          Stroke 2: Right closing arc (attack at ~12h overlap, downstroke plein, meets at ~6h).
         - Tall vertical gallows stems (`span_h >= 2.35 mm`) receive a primary stem-first priority
           (Lisa Fagin Davis 2022: vertical hampes pulled top-to-bottom first, upper loop/crossbar second).
         - Open strokes evaluate forward vs reversed direction via `_humanist_anti_grain_cost_mm`,
@@ -1837,7 +1844,64 @@ class CalligraphicVectorizer:
                 continue
 
             is_closed = len(pts) >= 6 and math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) <= close_tol_px
-            if is_closed:
+            if is_closed and not is_serafini:
+                # 15th-Century Humanist 2-Stroke Closed Bowl Decomposition:
+                # Letters like 'o' have two pleins (left & right) separated by two déliés (top & bottom).
+                # Split at the top crest (~11h-12h) and bottom trough (~6h):
+                ys = [float(p[0]) for p in pts]
+                xs = [float(p[1]) for p in pts]
+                i_top = int(np.argmin(ys))
+                i_bot = int(np.argmax(ys))
+
+                if i_top < i_bot:
+                    arc1 = pts[i_top : i_bot + 1]
+                    arc2 = pts[i_bot:] + pts[:i_top + 1]
+                else:
+                    arc1 = pts[i_top:] + pts[:i_bot + 1]
+                    arc2 = pts[i_bot : i_top + 1]
+
+                mean_x1 = float(np.mean([p[1] for p in arc1]))
+                mean_x2 = float(np.mean([p[1] for p in arc2]))
+                left_arc = arc1 if mean_x1 < mean_x2 else arc2
+                right_arc = arc2 if mean_x1 < mean_x2 else arc1
+
+                if left_arc[0][0] > left_arc[-1][0]:
+                    left_arc = left_arc[::-1]
+                if right_arc[0][0] > right_arc[-1][0]:
+                    right_arc = right_arc[::-1]
+
+                left_len_mm = self._polyline_arc_mm(left_arc, mm_per_px)
+                right_len_mm = self._polyline_arc_mm(right_arc, mm_per_px)
+
+                s_left = dict(
+                    s,
+                    stroke_id=f"{s.get('stroke_id', 's')}_cresc",
+                    points=left_arc,
+                    length=float(len(left_arc)),
+                    length_mm=round(left_len_mm, 3),
+                    start=(left_arc[0][0], left_arc[0][1]),
+                    end=(left_arc[-1][0], left_arc[-1][1]),
+                    is_loop=False,
+                    is_crescent=True,
+                )
+                s_right = dict(
+                    s,
+                    stroke_id=f"{s.get('stroke_id', 's')}_close",
+                    points=right_arc,
+                    length=float(len(right_arc)),
+                    length_mm=round(right_len_mm, 3),
+                    start=(right_arc[0][0], right_arc[0][1]),
+                    end=(right_arc[-1][0], right_arc[-1][1]),
+                    is_loop=False,
+                    is_right_arc=True,
+                )
+
+                c_left = self._humanist_anti_grain_cost_mm(left_arc, mm_per_px)
+                c_right = self._humanist_anti_grain_cost_mm(right_arc, mm_per_px)
+
+                stroke_variants.append([(s_left, c_left)])
+                stroke_variants.append([(s_right, c_right + 0.12)])
+            elif is_closed:
                 ring = pts[:-1]
                 if self._signed_ring_area_xy(ring + [ring[0]]) > 0:
                     ring = ring[::-1]
