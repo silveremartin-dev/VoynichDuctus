@@ -2567,18 +2567,38 @@ def generate_explorer_html(
             }}
 
             if (!isVoynich) {{
-                // Codex Seraphinianus: Authentic fine-tip cursive fountain/felt pen (~0.26-0.32 mm optical core,
-                // matching the scan 1:1 so every small vertical 'e'/descender loop eye stays wide open!)
-                for (let k = 0; k < ptsYxw.length - 1; k++) {{
-                    const [y0, x0, w0] = ptsYxw[k];
-                    const [y1, x1, w1] = ptsYxw[k + 1];
-                    const wSeg = Math.max(1.15, Math.min(2.35, 0.5 * ((w0 || 2.2) + (w1 || 2.2)) * 0.60));
+                // Codex Seraphinianus: Smooth C1 quadratic Bézier midpoint rendering at authentic fine-pen width
+                // (~0.26-0.32 mm optical core), eliminating polygonal facets and keeping every cursive loop round & open!
+                if (ptsYxw.length === 2) {{
+                    const [y0, x0, w0] = ptsYxw[0];
+                    const [y1, x1, w1] = ptsYxw[1];
                     ctx.beginPath();
-                    ctx.lineWidth = wSeg;
+                    ctx.lineWidth = Math.max(1.15, Math.min(2.35, 0.5 * ((w0 || 2.2) + (w1 || 2.2)) * 0.60));
                     ctx.moveTo(x0, y0);
                     ctx.lineTo(x1, y1);
                     ctx.stroke();
+                    return;
                 }}
+                let prevMx = ptsYxw[0][1], prevMy = ptsYxw[0][0];
+                for (let k = 1; k < ptsYxw.length - 1; k++) {{
+                    const [yk, xk, wk] = ptsYxw[k];
+                    const [yn, xn, wn] = ptsYxw[k + 1];
+                    const midX = 0.5 * (xk + xn);
+                    const midY = 0.5 * (yk + yn);
+                    ctx.beginPath();
+                    ctx.lineWidth = Math.max(1.15, Math.min(2.35, 0.5 * ((wk || 2.2) + (wn || 2.2)) * 0.60));
+                    ctx.moveTo(prevMx, prevMy);
+                    ctx.quadraticCurveTo(xk, yk, midX, midY);
+                    ctx.stroke();
+                    prevMx = midX;
+                    prevMy = midY;
+                }}
+                const lastP = ptsYxw[ptsYxw.length - 1];
+                ctx.beginPath();
+                ctx.lineWidth = Math.max(1.15, Math.min(2.35, (lastP[2] || 2.2) * 0.60));
+                ctx.moveTo(prevMx, prevMy);
+                ctx.lineTo(lastP[1], lastP[0]);
+                ctx.stroke();
                 return;
             }}
 
