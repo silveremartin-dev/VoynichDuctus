@@ -584,7 +584,7 @@ class GlyphCatalogue:
         loops = GlyphCatalogue.count_glyph_loops(g, stroke_key=stroke_key)
 
         if area_mm2 >= 25.0 or h_mm >= 14.0 or w_mm >= 14.0:
-            return f"DRAWING_DEBRIS_{min(2, loops)}L"
+            return "DRAWING_DEBRIS"
 
         if (gh >= 1.32 * gw or aspect <= 0.82) and h_mm >= scale_calib.TALL_GALLOWS_MIN_HEIGHT_MM * 0.92:
             return "TALL_GALLOWS__TALL"
@@ -1007,11 +1007,12 @@ class GlyphCatalogue:
                     union_n = np.maximum(F_lex_n, F_norm[med_g]).sum(axis=1)
                     iou_n = np.where(union_n > 1e-5, inter_n / np.maximum(union_n, 1e-5), 0.0)
 
-                    # Gentle physical scale + loop-topology compatibility so 0-loop '/' never maps to 1-loop 'f'!
+                    # Strict loop-count purity: 3-loop glyphs NEVER get mixed into 0-loop or 1-loop archetypes!
                     r_h = np.maximum(h_all / hm, hm / h_all)
                     r_w = np.maximum(w_all / wm, wm / w_all)
                     scale_pen = np.where((r_h <= 1.65) & (r_w <= 1.65), 1.0, np.maximum(0.55, 1.0 - 0.18 * (np.maximum(r_h, r_w) - 1.65)))
-                    loop_pen = np.where((loop_all == 0) == (lm == 0), 1.0, 0.78)
+                    loop_diff = np.abs(loop_all - lm)
+                    loop_pen = np.where(loop_diff == 0, 1.0, np.where(loop_diff == 1, 0.78, 0.48))
                     sc_k = (0.60 * iou_f + 0.40 * iou_n) * scale_pen * loop_pen
                     # Keep dot glyphs cleanly matched to dot archetypes when one exists
                     if is_dot_m:

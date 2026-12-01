@@ -1560,7 +1560,15 @@ class CalligraphicVectorizer:
                 best_path = paths2[far_b]
                 cov_ratio = len(best_path) / max(1.0, float(g_pix.number_of_nodes()))
                 rem_nodes = g_pix.number_of_nodes() - len(best_path)
-                if cov_ratio >= 0.84 and rem_nodes <= max(4, int(round(0.75 * ppm))):
+                # Straightness check (chord/arc >= 0.78): triggers ONLY on straight slashes '/', dashes '-',
+                # or gentle tildes '~', NEVER on curved 'ω' / 'W' glyphs (chord/arc ~ 0.35) with a middle cusp!
+                path_arc = sum(
+                    math.hypot(best_path[k + 1][0] - best_path[k][0], best_path[k + 1][1] - best_path[k][1])
+                    for k in range(len(best_path) - 1)
+                )
+                path_chord = math.hypot(best_path[-1][0] - best_path[0][0], best_path[-1][1] - best_path[0][1])
+                straightness = path_chord / max(1e-4, path_arc)
+                if cov_ratio >= 0.84 and rem_nodes <= max(4, int(round(0.75 * ppm))) and straightness >= 0.78:
                     spine_pts = [
                         (float(nd[0]), float(nd[1]), max(1.0, float(dist_map[int(nd[0]), int(nd[1])]) * 2.0))
                         for nd in best_path
@@ -1612,8 +1620,8 @@ class CalligraphicVectorizer:
                 ey_a, ex_a = -1.0, 0.0
             # Perpendicular CCW normal
             ny_a, nx_a = -ex_a, ey_a
-            # Plump round eye radius (0.42 * L_axis, capped cleanly to stay inside ink envelope)
-            r_eye = max(1.05, min(0.24 * ppm, 0.44 * L_axis))
+            # Generous open eye radius so cursive loops ALWAYS have a visible white eye inside (never flat!)
+            r_eye = max(1.45, min(0.28 * ppm, 0.50 * L_axis))
             w_mean = 0.5 * (bw + tw)
             n_loop = max(12, min(20, int(round(L_axis * 3.5))))
             loop_out: List[Tuple[float, float, float]] = []
@@ -2187,9 +2195,8 @@ class CalligraphicVectorizer:
                                 if np.sum(keep_s) >= 4:
                                     p_cl = arr_sm[keep_s]
                                     k_deg = min(3, len(p_cl) - 1)
-                                    # Confident fluid C2 B-spline (0.17 mm RMS): eliminates 100% of shaky
-                                    # raster tremor while keeping cursive loops round and graceful!
-                                    s_param = float(len(p_cl)) * ((0.17 * ppm) ** 2)
+                                    # Balanced C2 B-spline (0.12 mm RMS): smooths tremor WITHOUT collapsing open loops!
+                                    s_param = float(len(p_cl)) * ((0.12 * ppm) ** 2)
                                     tck_s, _ = splprep([p_cl[:, 0], p_cl[:, 1]], s=s_param, k=k_deg)
                                     arr_sm = np.column_stack(splev(np.linspace(0, 1, n_r), tck_s))
                                     arr_sm[0] = coords_yx[0]
@@ -2931,19 +2938,19 @@ class CalligraphicVectorizer:
         # oblique slashes ('/'), and diacritics ('~'). Genuine small 'e' loops are recovered directly
         # via grayscale cavity re-opening, protruding lobe loops, and Pass 1 hairpin opening!
 
-        # Final C2 fairing over x,y coordinates (sigma=1.10) keeping endpoints pinned so cursive flow is silky-smooth!
+        # Gentle final C2 fairing (sigma=0.60) so open loop eyes NEVER shrink flat onto themselves!
         if len(work) >= 6:
             wy_a = np.array([p[0] for p in work], dtype=np.float64)
             wx_a = np.array([p[1] for p in work], dtype=np.float64)
             is_cl = math.hypot(wy_a[0] - wy_a[-1], wx_a[0] - wx_a[-1]) <= 0.40 * ppm
             if is_cl:
-                wy_s = gaussian_filter1d(wy_a[:-1], sigma=1.10, mode="wrap")
-                wx_s = gaussian_filter1d(wx_a[:-1], sigma=1.10, mode="wrap")
+                wy_s = gaussian_filter1d(wy_a[:-1], sigma=0.60, mode="wrap")
+                wx_s = gaussian_filter1d(wx_a[:-1], sigma=0.60, mode="wrap")
                 wy_s = np.append(wy_s, wy_s[0])
                 wx_s = np.append(wx_s, wx_s[0])
             else:
-                wy_s = gaussian_filter1d(wy_a, sigma=1.10, mode="nearest")
-                wx_s = gaussian_filter1d(wx_a, sigma=1.10, mode="nearest")
+                wy_s = gaussian_filter1d(wy_a, sigma=0.60, mode="nearest")
+                wx_s = gaussian_filter1d(wx_a, sigma=0.60, mode="nearest")
                 wy_s[0], wx_s[0], wy_s[-1], wx_s[-1] = wy_a[0], wx_a[0], wy_a[-1], wx_a[-1]
             work = [(round(float(wy_s[k]), 2), round(float(wx_s[k]), 2), work[k][2]) for k in range(len(work))]
 

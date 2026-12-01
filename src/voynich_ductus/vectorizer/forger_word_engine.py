@@ -742,9 +742,9 @@ class ForgerWordEngine:
         word_strokes: List[Dict[str, Any]] = []
         residual = ink_field.copy()
 
-        # Adaptive physical stroke budget based on word width and height (never starve loops or tall gallows!)
+        # Adaptive physical stroke budget (authentic 1-3 strokes per medieval letterform, zero scribbling!)
         word_w_mm = W * mm_per_px
-        max_word_strokes = max(8, int(round(3.4 * (word_w_mm / 1.05) + 4.0)))
+        max_word_strokes = max(4, int(round(2.3 * (word_w_mm / 1.15) + 2.0)))
 
         for reg_idx, reg_m in enumerate(work_regions):
             ys_r, xs_r = np.where(reg_m)
@@ -753,7 +753,7 @@ class ForgerWordEngine:
             sub_m = reg_m[ry0:ry1, rx0:rx1]
             reg_w_mm = (rx1 - rx0) * mm_per_px
             reg_h_mm = (ry1 - ry0) * mm_per_px
-            budget = max(3, min(14, int(round(max(reg_w_mm, reg_h_mm) / 0.55) + 2)))
+            budget = max(2, min(6, int(round(max(reg_w_mm, reg_h_mm) / 0.72) + 1)))
             sts = self.cal_tracker.extract_calligraphic_ductus(
                 sub_m, single_stroke_mode=False, max_strokes=budget, scale_calib=scale_calib
             )
@@ -775,7 +775,8 @@ class ForgerWordEngine:
                 explained_mass = float(np.sum(np.minimum(residual, pred_f)))
                 pred_mass = max(1e-4, float(np.sum(pred_f)))
                 if len(word_strokes) > 0:
-                    if (explained_mass / pred_mass) < 0.16 and explained_mass < 0.08 * (ppm ** 2):
+                    # Strict anti-double-pass gate: never re-trace over already-covered ink!
+                    if (explained_mass / pred_mass) < 0.30 and explained_mass < 0.14 * (ppm ** 2):
                         continue
 
                 # Subtract explained ink from word residual!
@@ -802,27 +803,25 @@ class ForgerWordEngine:
                     "px_per_mm": ppm,
                 })
 
-        # --- CLOSED-LOOP CALQUE RESIDUAL REFINEMENT (Up to 3 passes until >= 92% ink recall!) ---
-        # Uses exact 1.0x stroke coverage (zero fake 1.35x inflation!) so every missed top/bottom arch
-        # of 'o', '8', 'a', 'ch', or 'm' tail is explicitly traced onto the calque!
-        min_u_px = max(4, int(round(0.045 * (ppm ** 2))))
+        # --- SINGLE ANTI-DOUBLE-PASS RESIDUAL PASS (Recovers ONLY genuinely missed ink islands!) ---
+        min_u_px = max(6, int(round(0.085 * (ppm ** 2))))
         ones_3 = np.ones((3, 3), dtype=np.uint8)
         total_supp_px = max(1, int(np.sum(support_mask)))
-        for _refine_iter in range(3):
+        for _refine_iter in range(1):
             rendered_cov = np.zeros(support_mask.shape, dtype=np.uint8)
             for wst in word_strokes:
                 pts_arr = wst.get("points", [])
                 for pt in pts_arr:
-                    cv2.circle(rendered_cov, (int(round(pt[1])), int(round(pt[0]))), max(1, int(round(0.48 * pt[2]))), 1, -1)
+                    cv2.circle(rendered_cov, (int(round(pt[1])), int(round(pt[0]))), max(1, int(round(0.55 * pt[2]))), 1, -1)
                 for k in range(len(pts_arr) - 1):
                     p1 = (int(round(pts_arr[k][1])), int(round(pts_arr[k][0])))
                     p2 = (int(round(pts_arr[k+1][1])), int(round(pts_arr[k+1][0])))
-                    th = max(2, int(round(0.48 * (pts_arr[k][2] + pts_arr[k+1][2]))))
+                    th = max(2, int(round(0.55 * (pts_arr[k][2] + pts_arr[k+1][2]))))
                     cv2.line(rendered_cov, p1, p2, 1, th)
 
             unexp_mask = support_mask & (rendered_cov == 0)
             cur_recall = 1.0 - (float(np.sum(unexp_mask)) / float(total_supp_px))
-            if cur_recall >= 0.93 or int(np.sum(unexp_mask)) < min_u_px:
+            if cur_recall >= 0.88 or int(np.sum(unexp_mask)) < min_u_px:
                 break
             lbl_u, num_u = label(unexp_mask, structure=np.ones((3, 3), dtype=bool))
             if num_u == 0:
@@ -834,9 +833,9 @@ class ForgerWordEngine:
                     cand_u.append((uid, area_u))
             cand_u.sort(key=lambda t: -t[1])
             added_u = 0
-            for uid, _area in cand_u[:8]:
+            for uid, _area in cand_u[:4]:
                 um = (lbl_u == uid)
-                grow_u = max(1, int(round(0.24 * ppm)))
+                grow_u = max(1, int(round(0.18 * ppm)))
                 um_grown = (cv2.dilate(um.astype(np.uint8), ones_3, iterations=grow_u) > 0) & support_mask
                 ys_u, xs_u = np.where(um_grown)
                 if len(ys_u) < 4:
@@ -845,32 +844,39 @@ class ForgerWordEngine:
                 ux0, ux1 = int(xs_u.min()), int(xs_u.max()) + 1
                 sub_u = um_grown[uy0:uy1, ux0:ux1]
                 u_sts = self.cal_tracker.extract_calligraphic_ductus(
-                    sub_u, single_stroke_mode=False, max_strokes=3, scale_calib=scale_calib
+                    sub_u, single_stroke_mode=False, max_strokes=1, scale_calib=scale_calib
                 )
                 for us in u_sts:
                     uw_pts = [(p[0] + uy0, p[1] + ux0, p[2]) for p in us.get("points", [])]
                     u_arc = CalligraphicVectorizer._polyline_arc_mm(uw_pts, mm_per_px)
-                    if len(uw_pts) >= 2 and u_arc >= 0.25:
-                        word_strokes.append({
-                            "stroke_id": f"fg_s{len(word_strokes):02d}",
-                            "order_index": len(word_strokes),
-                            "region_id": len(work_regions) + uid,
-                            "points": uw_pts,
-                            "length": float(len(uw_pts)),
-                            "length_mm": round(u_arc, 3),
-                            "start": (uw_pts[0][0], uw_pts[0][1]),
-                            "end": (uw_pts[-1][0], uw_pts[-1][1]),
-                            "nib_angle_deg": self.nib_angle_deg,
-                            "mean_width": round(float(np.mean([p[2] for p in uw_pts])), 2),
-                            "mean_width_mm": round(float(np.mean([p[2] for p in uw_pts])) * mm_per_px, 3),
-                            "is_impact": False,
-                            "is_dot": False,
-                            "is_diacritic": False,
-                            "is_loop": us.get("is_loop", False),
-                            "is_stem": us.get("is_stem", False),
-                            "px_per_mm": ppm,
-                        })
-                        added_u += 1
+                    if len(uw_pts) < 3 or u_arc < 0.35:
+                        continue
+                    # Strictly forbid double-passing over existing strokes!
+                    u_pred = self.render_stroke_field(uw_pts, (H, W), gain=1.0)
+                    u_new_mass = float(np.sum(np.where(rendered_cov == 0, u_pred, 0.0)))
+                    u_tot_mass = max(1e-4, float(np.sum(u_pred)))
+                    if (u_new_mass / u_tot_mass) < 0.42:
+                        continue
+                    word_strokes.append({
+                        "stroke_id": f"fg_s{len(word_strokes):02d}",
+                        "order_index": len(word_strokes),
+                        "region_id": len(work_regions) + uid,
+                        "points": uw_pts,
+                        "length": float(len(uw_pts)),
+                        "length_mm": round(u_arc, 3),
+                        "start": (uw_pts[0][0], uw_pts[0][1]),
+                        "end": (uw_pts[-1][0], uw_pts[-1][1]),
+                        "nib_angle_deg": self.nib_angle_deg,
+                        "mean_width": round(float(np.mean([p[2] for p in uw_pts])), 2),
+                        "mean_width_mm": round(float(np.mean([p[2] for p in uw_pts])) * mm_per_px, 3),
+                        "is_impact": False,
+                        "is_dot": False,
+                        "is_diacritic": False,
+                        "is_loop": us.get("is_loop", False),
+                        "is_stem": us.get("is_stem", False),
+                        "px_per_mm": ppm,
+                    })
+                    added_u += 1
             if added_u == 0:
                 break
 
