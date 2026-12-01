@@ -2596,8 +2596,8 @@ def generate_explorer_html(
                 const dx = x1 - x0;
                 const seg = Math.hypot(dy, dx);
                 const downBoost = seg > 1e-3 ? Math.max(-0.10, Math.min(0.18, (dy / seg) * 0.22)) : 0.0;
-                const wA = Math.max(2.2, Math.min(9.5, (w0 || 4.8) * 1.12)) * (1.0 + downBoost);
-                const wB = Math.max(2.2, Math.min(9.5, (w1 || 4.8) * 1.12)) * (1.0 + downBoost);
+                const wA = Math.max(2.6, Math.min(10.0, (w0 || 4.8) * 1.24)) * (1.0 + downBoost);
+                const wB = Math.max(2.6, Math.min(10.0, (w1 || 4.8) * 1.24)) * (1.0 + downBoost);
                 const hwA = 0.52 * wA;
                 const hwB = 0.52 * wB;
 
@@ -2613,9 +2613,9 @@ def generate_explorer_html(
                 ctx.closePath();
                 ctx.fill();
 
-                // Hairline minimum ink spine so 40° NE-SW déliés stay crisp and unbroken
+                // Authentic medieval ink-spread floor on 40° NE-SW déliés so 'o' and '8' arches stay solid
                 ctx.beginPath();
-                ctx.lineWidth = Math.max(1.3, 0.28 * 0.5 * (wA + wB));
+                ctx.lineWidth = Math.max(2.0, 0.56 * 0.5 * (wA + wB));
                 ctx.moveTo(x0, y0);
                 ctx.lineTo(x1, y1);
                 ctx.stroke();

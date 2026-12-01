@@ -50,8 +50,8 @@ def rasterize_strokes_px(
             dy, dx = y1 - y0, x1 - x0
             seg = math.hypot(dy, dx)
             down_boost = max(-0.10, min(0.18, (dy / seg) * 0.22)) if seg > 1e-3 else 0.0
-            hwA = 0.52 * max(2.2, min(9.5, (w0 or 4.8) * 1.12)) * (1.0 + down_boost)
-            hwB = 0.52 * max(2.2, min(9.5, (w1 or 4.8) * 1.12)) * (1.0 + down_boost)
+            hwA = 0.52 * max(2.6, min(10.0, (w0 or 4.8) * 1.24)) * (1.0 + down_boost)
+            hwB = 0.52 * max(2.6, min(10.0, (w1 or 4.8) * 1.24)) * (1.0 + down_boost)
             hxA, hyA = hwA * cos_n, -hwA * sin_n
             hxB, hyB = hwB * cos_n, -hwB * sin_n
             quad = np.array([
@@ -61,7 +61,7 @@ def rasterize_strokes_px(
                 [x0 - hxA, y0 - hyA],
             ], dtype=np.int32)
             cv2.fillPoly(mask, [quad], 1)
-            cv2.line(mask, (int(round(x0)), int(round(y0))), (int(round(x1)), int(round(y1))), 1, max(1, int(round(0.28 * (hwA + hwB)))))
+            cv2.line(mask, (int(round(x0)), int(round(y0))), (int(round(x1)), int(round(y1))), 1, max(2, int(round(0.56 * (hwA + hwB)))))
     return mask
 
 

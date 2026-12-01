@@ -1127,8 +1127,8 @@ class CalligraphicVectorizer:
                         holes_union = eff_holes_fig8
                         dist_to_hole = distance_transform_edt(~holes_union)
 
-            # Case B: Single-Loop CORE/WIDE sign ('o', 'a', '9'/'y', closed 'e', non-gallows height < 2.68 mm)
-            if (not used_canonical_solver) and n_true_holes == 1 and ink_h_mm < 2.68:
+            # Case B: Single-Loop CORE/WIDE sign ('o', 'a', '9'/'y', closed 'e', 'd' up to 3.45 mm)
+            if (not used_canonical_solver) and n_true_holes == 1 and ink_h_mm < 3.45:
                 hm_1 = (lbl_true_h == 1)
                 r_loop = self._extract_hole_medial_ring(hm_1, clean_comp, dist_map, med_half_w, ppm, ccw=True)
                 if len(r_loop) >= 6:
