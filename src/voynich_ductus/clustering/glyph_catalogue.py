@@ -739,9 +739,17 @@ class GlyphCatalogue:
         if len(snapshots) >= 3:
             ks = np.array([s[0] for s in snapshots], dtype=np.float64)
             ds = np.array([s[1] for s in snapshots], dtype=np.float64)
+            rhos = np.array([s[2] for s in snapshots], dtype=np.float64)
             k_norm = (ks - ks[0]) / max(1.0, ks[-1] - ks[0])
             d_norm = (ds - ds[-1]) / max(1e-6, ds[0] - ds[-1])
-            elbow_idx = int(np.argmax(1.0 - k_norm - d_norm))
+            knee_scores = 1.0 - k_norm - d_norm
+            # Prevent premature early-elbow collapse when > 56% variance remains unexplained
+            # AND Fisher modal separation rho >= 0.72 still separates distinct letterforms!
+            eligible = [idx_s for idx_s in range(len(snapshots)) if (ds[idx_s] <= 0.56 or rhos[idx_s] < 0.72)]
+            if eligible:
+                elbow_idx = max(eligible, key=lambda idx_s: float(knee_scores[idx_s]))
+            else:
+                elbow_idx = int(np.argmax(knee_scores))
         else:
             elbow_idx = len(snapshots) - 1
 
@@ -980,7 +988,7 @@ class GlyphCatalogue:
             F_lex_f = F_fixed[lex_arr]
             F_lex_n = F_norm[lex_arr]
 
-            for _em_pass in range(2):
+            for _em_pass in range(3):
                 meds = [_medoid_global_idx(ml) for ml in lexical_lists]
                 K = len(meds)
                 scores = np.full((len(all_lex_idxs), K), -1.0, dtype=np.float32)
@@ -1004,7 +1012,7 @@ class GlyphCatalogue:
                     r_w = np.maximum(w_all / wm, wm / w_all)
                     scale_pen = np.where((r_h <= 1.65) & (r_w <= 1.65), 1.0, np.maximum(0.55, 1.0 - 0.18 * (np.maximum(r_h, r_w) - 1.65)))
                     loop_pen = np.where((loop_all == 0) == (lm == 0), 1.0, 0.78)
-                    sc_k = (0.56 * iou_f + 0.44 * iou_n) * scale_pen * loop_pen
+                    sc_k = (0.60 * iou_f + 0.40 * iou_n) * scale_pen * loop_pen
                     # Keep dot glyphs cleanly matched to dot archetypes when one exists
                     if is_dot_m:
                         sc_k = np.where(dot_all, sc_k + 0.35, sc_k * 0.30)
