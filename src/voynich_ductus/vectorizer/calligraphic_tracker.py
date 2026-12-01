@@ -1533,29 +1533,23 @@ class CalligraphicVectorizer:
         if not np.any(raw_skel):
             return diacritic_strokes
 
-        # On Codex Seraphinianus, apply protrusion-aware spur pruning to eliminate all 1-4 px
-        # raster stair-step burrs along oblique slashes and straight stems while preserving every
-        # genuinely protruding cursive loop lobe or tail!
-        spur_min_serafini = max(2, int(round(0.38 * ppm)))
-        skel = self.prune_skeleton_spurs(raw_skel, dist_map, min_spur_len=spur_min_serafini)
-        if not np.any(skel):
-            skel = raw_skel.copy()
-
-        raw_segs = graph_ext.decompose_into_strokes(graph_ext.build_pixel_graph(skel, dist_map * 2.0))
-        if not raw_segs:
-            return diacritic_strokes
+        # On Codex Seraphinianus:
+        # 1. First test on a 2px-pruned skeleton whether this 0-hole component is a pure simple open
+        #    stroke (oblique slash '/', tilde '~', bar '-'): if so, trace ONLY that clean open spine
+        #    with ZERO micro-loops!
+        # 2. Otherwise (real cursive word body with loops/vertical lobes), preserve EVERY protruding
+        #    vertical/cursive lobe (prune ONLY 1-pixel edge burrs) so zero small up/down loops are lost!
+        skel_strict = self.prune_skeleton_spurs(raw_skel, dist_map, min_spur_len=max(2, int(round(0.38 * ppm))))
+        if not np.any(skel_strict):
+            skel_strict = raw_skel.copy()
 
         med_half_w = float(np.median(dist_map[clean_comp])) if np.any(clean_comp) else (0.5 * w_nib_mm * ppm)
 
-        # Simple Open-Stroke Fast-Path (0-hole diagonal slashes '/', accents '~', '^', '´', bars):
-        # If the component has ZERO enclosed holes and the longest simple path through its skeleton graph
-        # covers >= 80% of all skeleton pixels (the rest being tiny edge burrs), trace ONLY that pure
-        # open spine with ZERO synthetic loops and ZERO back-tracking!
         tour: List[Tuple[float, float, float]] = []
         is_simple_open_stroke = False
-        if not np.any(holes_union_s) and len(raw_segs) >= 1:
+        if not np.any(holes_union_s):
             import networkx as nx
-            g_pix = graph_ext.build_pixel_graph(skel, dist_map * 2.0)
+            g_pix = graph_ext.build_pixel_graph(skel_strict, dist_map * 2.0)
             deg1_nodes = [nd for nd in g_pix.nodes() if g_pix.degree(nd) == 1]
             if len(deg1_nodes) >= 2 and g_pix.number_of_nodes() >= 3:
                 seed_nd = min(deg1_nodes, key=lambda nd: nd[1] + 0.1 * nd[0])
@@ -1566,7 +1560,7 @@ class CalligraphicVectorizer:
                 best_path = paths2[far_b]
                 cov_ratio = len(best_path) / max(1.0, float(g_pix.number_of_nodes()))
                 rem_nodes = g_pix.number_of_nodes() - len(best_path)
-                if cov_ratio >= 0.80 and rem_nodes <= max(6, int(round(1.10 * ppm))):
+                if cov_ratio >= 0.84 and rem_nodes <= max(4, int(round(0.75 * ppm))):
                     spine_pts = [
                         (float(nd[0]), float(nd[1]), max(1.0, float(dist_map[int(nd[0]), int(nd[1])]) * 2.0))
                         for nd in best_path
@@ -1574,30 +1568,43 @@ class CalligraphicVectorizer:
                     tour = self._extend_and_anchor_stroke(spine_pts, clean_comp, dist_map, [], med_half_w, ppm=ppm)
                     is_simple_open_stroke = True
 
+        # For complex cursive word bodies, keep 100% of protruding small vertical loops (prune only 1px burrs!)
+        skel = raw_skel.copy()
+        deg_s = cv2.filter2D(skel.astype(np.uint8), cv2.CV_16U, self._DEG_KERNEL, borderType=cv2.BORDER_CONSTANT) * skel.astype(np.uint8)
+        for ey, ex in np.argwhere(deg_s == 1):
+            y0_b, y1_b = max(0, int(ey) - 1), min(h, int(ey) + 2)
+            x0_b, x1_b = max(0, int(ex) - 1), min(w, int(ex) + 2)
+            if np.any(deg_s[y0_b:y1_b, x0_b:x1_b] >= 3) and int(np.sum(skel)) > 5:
+                skel[ey, ex] = False
+
+        raw_segs = graph_ext.decompose_into_strokes(graph_ext.build_pixel_graph(skel, dist_map * 2.0))
+        if not raw_segs and not tour:
+            return diacritic_strokes
+
         def _make_smooth_lobe_loop(
             lobe_pts: List[Tuple[float, float, float]],
             tau_y: float = 0.0,
             tau_x: float = 1.0,
         ) -> List[Tuple[float, float, float]]:
-            if len(lobe_pts) < 3:
+            if len(lobe_pts) < 2:
                 return []
             lobe_arc = sum(
                 math.hypot(lobe_pts[k + 1][0] - lobe_pts[k][0], lobe_pts[k + 1][1] - lobe_pts[k][1])
                 for k in range(len(lobe_pts) - 1)
             )
-            if lobe_arc < 0.42 * ppm:
-                return []
-            # Check physical bulbosity: a plugged-in cursive 'e' loop is wider than a single straight stroke!
-            # A thin straight side spur or slash tip is NOT a loop and must never spawn a fake pigtail!
-            local_max_r = max(
-                float(dist_map[max(0, min(h - 1, int(round(p[0])))), max(0, min(w - 1, int(round(p[1]))))])
-                for p in lobe_pts
-            )
-            if local_max_r < 1.15 * med_half_w:
+            # In Luigi Serafini's cursive script, EVERY protruding vertical/diagonal ink lobe
+            # (>= 0.28 mm) sticking out of a word stroke is an open cursive loop, NEVER a dead stick!
+            if lobe_arc < 0.28 * ppm:
                 return []
 
-            # Synthesize a crisp, well-proportioned open CCW cursive loop around the genuine lobe spine
+            # Synthesize a crisp, petite open cursive loop around the protruding lobe spine
             m = len(lobe_pts)
+            if m == 2:
+                # Subdivide 2-point protruding lobe so it forms a smooth rounded teardrop
+                p0, p1 = lobe_pts[0], lobe_pts[1]
+                pm = (0.5 * (p0[0] + p1[0]), 0.5 * (p0[1] + p1[1]), 0.5 * (p0[2] + p1[2]))
+                lobe_pts = [p0, pm, p1]
+                m = 3
             ys = np.array([p[0] for p in lobe_pts], dtype=np.float32)
             xs = np.array([p[1] for p in lobe_pts], dtype=np.float32)
             ws = np.array([p[2] for p in lobe_pts], dtype=np.float32)
@@ -1608,7 +1615,7 @@ class CalligraphicVectorizer:
             ty, tx = dys / lens, dxs / lens
             ny, nx = -tx, ty
 
-            r_eye_px = min(max(1.0, 0.14 * ppm), 0.30 * lobe_arc)
+            r_eye_px = min(max(0.85, 0.12 * ppm), 0.32 * lobe_arc)
             frac = np.linspace(0.0, 1.0, m)
             offset = r_eye_px * np.sin(0.5 * np.pi * frac)
 

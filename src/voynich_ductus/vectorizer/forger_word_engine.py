@@ -66,8 +66,18 @@ class ForgerWordEngine:
             zb = np.zeros((0, 0), dtype=bool)
             return z, zb, zb
 
+        is_serafini = (scale_calib.manuscript_type == "seraphinianus")
         if crop_rgb_or_gray.ndim == 3:
-            gray = cv2.cvtColor(crop_rgb_or_gray, cv2.COLOR_RGB2GRAY).astype(np.float32)
+            if is_serafini:
+                gray = cv2.cvtColor(crop_rgb_or_gray, cv2.COLOR_RGB2GRAY).astype(np.float32)
+            else:
+                # Blue+green iron-gall paleography luminance (matches _prepare_page_words_and_sauvola)
+                # Maximizes contrast of faded brown iron-gall 'o', 'ch', and 'm' tails on warm vellum!
+                gray = (
+                    0.12 * crop_rgb_or_gray[:, :, 0].astype(np.float32)
+                    + 0.56 * crop_rgb_or_gray[:, :, 1].astype(np.float32)
+                    + 0.32 * crop_rgb_or_gray[:, :, 2].astype(np.float32)
+                )
         else:
             gray = crop_rgb_or_gray.astype(np.float32)
         if 0.0 < float(np.max(gray)) <= 1.0:
@@ -78,7 +88,6 @@ class ForgerWordEngine:
             return np.zeros((H, W), dtype=np.float32), np.zeros((H, W), dtype=bool), np.zeros((H, W), dtype=bool)
 
         ppm = float(scale_calib.px_per_mm)
-        is_serafini = (scale_calib.manuscript_type == "seraphinianus")
         pad_px = max(6, int(round(2.2 * ppm)))
 
         if full_image_gray is not None and crop_box is not None:

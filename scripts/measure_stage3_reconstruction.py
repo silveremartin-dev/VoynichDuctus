@@ -41,7 +41,7 @@ def rasterize_strokes_px(
             for k in range(len(pts) - 1):
                 y0, x0, w0 = pts[k]
                 y1, x1, w1 = pts[k + 1]
-                th = max(2, int(round(min(3.6, 0.5 * ((w0 or 2.4) + (w1 or 2.4)) * 0.85))))
+                th = max(1, int(round(min(2.35, 0.5 * ((w0 or 2.2) + (w1 or 2.2)) * 0.60))))
                 cv2.line(mask, (int(round(x0)), int(round(y0))), (int(round(x1)), int(round(y1))), 1, th)
             continue
         for k in range(len(pts) - 1):

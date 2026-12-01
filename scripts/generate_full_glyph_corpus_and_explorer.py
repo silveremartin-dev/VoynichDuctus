@@ -2567,12 +2567,12 @@ def generate_explorer_html(
             }}
 
             if (!isVoynich) {{
-                // Codex Seraphinianus: Crisp fine-tip cursive fountain/felt pen (segment-by-segment round strokes,
-                // ZERO self-intersecting bow-tie twists, wide-open 'e' eyes matching scan stroke thickness!)
+                // Codex Seraphinianus: Authentic fine-tip cursive fountain/felt pen (~0.26-0.32 mm optical core,
+                // matching the scan 1:1 so every small vertical 'e'/descender loop eye stays wide open!)
                 for (let k = 0; k < ptsYxw.length - 1; k++) {{
                     const [y0, x0, w0] = ptsYxw[k];
                     const [y1, x1, w1] = ptsYxw[k + 1];
-                    const wSeg = Math.max(1.35, Math.min(3.6, 0.5 * ((w0 || 2.4) + (w1 || 2.4)) * 0.85));
+                    const wSeg = Math.max(1.15, Math.min(2.35, 0.5 * ((w0 || 2.2) + (w1 || 2.2)) * 0.60));
                     ctx.beginPath();
                     ctx.lineWidth = wSeg;
                     ctx.moveTo(x0, y0);
