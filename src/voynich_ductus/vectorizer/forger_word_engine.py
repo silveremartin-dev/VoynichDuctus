@@ -117,6 +117,43 @@ class ForgerWordEngine:
             precomputed_sauvola=precomputed_sauvola,
         ).astype(bool)
 
+        # On Codex Seraphinianus, re-open genuine bright interior eyes of tight cursive 'e' loops
+        # that optical bleed or Sauvola thresholding plugged shut, while NEVER punching dark-ink
+        # pinholes inside straight oblique slashes '/' or solid dots '.'!
+        if is_serafini and np.any(support_mask) and H >= 5 and W >= 5:
+            edt_s = distance_transform_edt(support_mask)
+            k5 = np.ones((5, 5), dtype=np.uint8)
+            local_min5 = cv2.erode(gray, k5)
+            med_ink_g = float(np.median(gray[support_mask]))
+            # Must be genuinely bright (at least 38% back toward white paper), strictly inside a thick
+            # ink bulb (edt >= 1.85 px, thicker than a 2.5-3.2 px straight slash), and surrounded by darker ink!
+            bright_eye_thr = med_ink_g + 0.38 * np.maximum(20.0, bg_ref - med_ink_g)
+            # Check all 4 cardinal directions 2px out are dark ink (true enclosed loop cavity)
+            g_pad2 = np.pad(gray, 2, mode="edge")
+            g_up = g_pad2[0:H, 2:W + 2]
+            g_dn = g_pad2[4:H + 4, 2:W + 2]
+            g_lt = g_pad2[2:H + 2, 0:W]
+            g_rt = g_pad2[2:H + 2, 4:W + 4]
+            cardinal_dark = (
+                ((gray - g_up) >= 12.0)
+                & ((gray - g_dn) >= 12.0)
+                & ((gray - g_lt) >= 12.0)
+                & ((gray - g_rt) >= 12.0)
+            )
+            eye_cand = (
+                support_mask
+                & (edt_s >= max(1.85, 0.28 * ppm))
+                & (gray >= bright_eye_thr)
+                & ((gray - local_min5) >= 24.0)
+                & cardinal_dark
+            )
+            if np.any(eye_cand):
+                lbl_ec, n_ec = label(eye_cand)
+                for ec_id in range(1, n_ec + 1):
+                    em = (lbl_ec == ec_id)
+                    if 1 <= int(np.sum(em)) <= max(14, int(round(0.50 * (ppm ** 2)))):
+                        support_mask[em] = False
+
         # Recover connected faint stroke arches (I_ink >= 0.24) attached to support_mask without opening vellum stains
         if not is_serafini and np.any(support_mask):
             pad_s = np.pad(support_mask, 1, mode="constant", constant_values=False)
@@ -142,20 +179,28 @@ class ForgerWordEngine:
         active_zone = binary_dilation(support_mask, structure=np.ones((3, 3), dtype=bool), iterations=margin_px)
         ink_field = np.where(active_zone, ink_field, 0.0).astype(np.float32)
 
-        # Identify genuine enclosed character holes
+        # Identify genuine enclosed character holes (and fill dark 1px raster pinholes inside straight strokes!)
         pad_m = np.pad(support_mask, 1, mode="constant", constant_values=False)
         raw_holes = (binary_fill_holes(pad_m) & (~pad_m))[1:-1, 1:-1]
         holes_mask = np.zeros_like(support_mask, dtype=bool)
         if np.any(raw_holes):
             lbl_h, num_h = label(raw_holes)
-            min_h_px = 1 if is_serafini else max(3, int(round(0.052 * (ppm ** 2))))
-            min_edt_px = 0.8 if is_serafini else max(1.1, 0.13 * ppm)
+            min_h_px = 2 if is_serafini else max(3, int(round(0.052 * (ppm ** 2))))
+            min_edt_px = 0.95 if is_serafini else max(1.1, 0.13 * ppm)
+            med_ink_h = float(np.median(gray[support_mask])) if np.any(support_mask) else 80.0
             for hid in range(1, num_h + 1):
                 hm = (lbl_h == hid)
-                if int(np.sum(hm)) >= min_h_px and float(np.max(distance_transform_edt(hm))) >= min_edt_px:
+                h_area = int(np.sum(hm))
+                h_bright = float(np.max(gray[hm]))
+                if h_area >= min_h_px and float(np.max(distance_transform_edt(hm))) >= min_edt_px:
                     holes_mask |= hm
                     ink_field[hm] = 0.0
-                elif not is_serafini:
+                elif is_serafini and h_area == 1 and h_bright >= med_ink_h + 38.0:
+                    # Preserve genuine 1px bright paper eye of tiny cursive 'e' loop
+                    holes_mask |= hm
+                    ink_field[hm] = 0.0
+                else:
+                    # Fill spurious dark 1px raster pinholes inside solid ink bars!
                     support_mask |= hm
 
         # On Voynich, remove detached background specks < 0.15 mm^2 (~32 px) when genuine letters exist
@@ -447,6 +492,43 @@ class ForgerWordEngine:
                 by0, by1 = int(ys_b.min()), int(ys_b.max()) + 1
                 bx0, bx1 = int(xs_b.min()), int(xs_b.max()) + 1
                 sub_bm = bm[by0:by1, bx0:bx1]
+                bh_mm = (by1 - by0) * mm_per_px
+                bw_mm = (bx1 - bx0) * mm_per_px
+                b_fill = float(np.sum(sub_bm)) / max(1.0, float((by1 - by0) * (bx1 - bx0)))
+                b_has_hole = bool(np.any(holes_mask[by0:by1, bx0:bx1]))
+                # Compact round dot / period (no hole, near-circular, <= 1.95 mm, high fill): render as clean impact dot!
+                b_aspect = min(bh_mm, bw_mm) / max(1e-4, max(bh_mm, bw_mm))
+                if (not b_has_hole) and max(bh_mm, bw_mm) <= 1.95 and b_aspect >= 0.55 and b_fill >= 0.60:
+                    cy_dot = float(np.mean(ys_b))
+                    cx_dot = float(np.mean(xs_b))
+                    r_dot = max(1.4, min(0.65 * ppm, 1.15 * math.sqrt(float(len(xs_b)) / math.pi)))
+                    w_pts = [(round(cy_dot, 2), round(cx_dot, 2), round(r_dot, 2))]
+                    ws_dict = {
+                        "stroke_id": f"fg_s{len(word_strokes):02d}",
+                        "order_index": len(word_strokes),
+                        "body_group_id": b_idx,
+                        "points": w_pts,
+                        "length": 0.0,
+                        "length_mm": 0.0,
+                        "start": (w_pts[0][0], w_pts[0][1]),
+                        "end": (w_pts[0][0], w_pts[0][1]),
+                        "nib_angle_deg": self.nib_angle_deg,
+                        "mean_width": round(r_dot, 2),
+                        "mean_width_mm": round(r_dot * mm_per_px, 3),
+                        "is_impact": True,
+                        "is_dot": True,
+                        "is_diacritic": True,
+                        "px_per_mm": ppm,
+                    }
+                    word_strokes.append(ws_dict)
+                    all_gestemes.append({
+                        "points": w_pts,
+                        "is_diacritic": True,
+                        "body_group_id": b_idx,
+                        "px_per_mm": ppm,
+                    })
+                    continue
+
                 sts = self.cal_tracker.extract_calligraphic_ductus(
                     sub_bm, single_stroke_mode=True, max_strokes=3, scale_calib=scale_calib
                 )
@@ -487,6 +569,42 @@ class ForgerWordEngine:
                 dy0, dy1 = int(ys_d.min()), int(ys_d.max()) + 1
                 dx0, dx1 = int(xs_d.min()), int(xs_d.max()) + 1
                 sub_dm = dm[dy0:dy1, dx0:dx1]
+                dh_mm = (dy1 - dy0) * mm_per_px
+                dw_mm = (dx1 - dx0) * mm_per_px
+                d_fill = float(np.sum(sub_dm)) / max(1.0, float((dy1 - dy0) * (dx1 - dx0)))
+                d_aspect = min(dh_mm, dw_mm) / max(1e-4, max(dh_mm, dw_mm))
+                # Compact round dot ('.', diaeresis dot): emit clean stationary dot impact (zero artificial loops!)
+                if max(dh_mm, dw_mm) <= 1.95 and d_aspect >= 0.54 and d_fill >= 0.55:
+                    cy_d = float(np.mean(ys_d))
+                    cx_d = float(np.mean(xs_d))
+                    w_d = max(1.4, min(0.65 * ppm, 1.15 * math.sqrt(float(len(xs_d)) / math.pi)))
+                    w_pts = [(round(cy_d, 2), round(cx_d, 2), round(w_d, 2))]
+                    ws_dict = {
+                        "stroke_id": f"fg_s{len(word_strokes):02d}",
+                        "order_index": len(word_strokes),
+                        "body_group_id": len(bodies) + d_idx,
+                        "points": w_pts,
+                        "length": 0.0,
+                        "length_mm": 0.0,
+                        "start": (w_pts[0][0], w_pts[0][1]),
+                        "end": (w_pts[0][0], w_pts[0][1]),
+                        "nib_angle_deg": self.nib_angle_deg,
+                        "mean_width": round(w_d, 2),
+                        "mean_width_mm": round(w_d * mm_per_px, 3),
+                        "is_impact": True,
+                        "is_dot": True,
+                        "is_diacritic": True,
+                        "px_per_mm": ppm,
+                    }
+                    word_strokes.append(ws_dict)
+                    all_gestemes.append({
+                        "points": w_pts,
+                        "is_diacritic": True,
+                        "body_group_id": len(bodies) + d_idx,
+                        "px_per_mm": ppm,
+                    })
+                    continue
+
                 sts_d = self.cal_tracker.extract_calligraphic_ductus(
                     sub_dm, single_stroke_mode=True, max_strokes=1, scale_calib=scale_calib
                 )
@@ -506,8 +624,8 @@ class ForgerWordEngine:
                         "nib_angle_deg": self.nib_angle_deg,
                         "mean_width": round(mean_w, 2),
                         "mean_width_mm": round(mean_w * mm_per_px, 3),
-                        "is_impact": True,
-                        "is_dot": True,
+                        "is_impact": bool(len(w_pts) <= 1),
+                        "is_dot": bool(len(w_pts) <= 1),
                         "is_diacritic": True,
                         "px_per_mm": ppm,
                     }

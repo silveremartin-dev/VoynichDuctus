@@ -22,29 +22,46 @@ def rasterize_strokes_px(
     canvas_shape: Tuple[int, int],
     is_voynich: bool = True,
 ) -> np.ndarray:
-    """Renders pixel strokes onto a binary mask with appropriate ribbon thickness."""
+    """Renders pixel strokes onto a binary mask using the exact 40° quill / fine-pen model."""
+    import math
     H, W = canvas_shape[:2]
     mask = np.zeros((H, W), dtype=np.uint8)
+    nib_rad = math.radians(40.0)
+    cos_n, sin_n = math.cos(nib_rad), math.sin(nib_rad)
+
     for pts in strokes_px:
         if not pts:
             continue
         if len(pts) == 1:
             y, x, w = pts[0]
-            rad = max(1, int(round((w or 3.0) * (0.85 if is_voynich else 0.55))))
+            rad = max(1, int(round((w or 3.0) * (0.55 if is_voynich else 0.65))))
             cv2.circle(mask, (int(round(x)), int(round(y))), rad, 1, -1)
             continue
+        if not is_voynich:
+            for k in range(len(pts) - 1):
+                y0, x0, w0 = pts[k]
+                y1, x1, w1 = pts[k + 1]
+                th = max(2, int(round(min(3.6, 0.5 * ((w0 or 2.4) + (w1 or 2.4)) * 0.85))))
+                cv2.line(mask, (int(round(x0)), int(round(y0))), (int(round(x1)), int(round(y1))), 1, th)
+            continue
         for k in range(len(pts) - 1):
-            p0, p1 = pts[k], pts[k + 1]
-            y0, x0, w0 = p0
-            y1, x1, w1 = p1
-            w_eff = max(2.8, (0.5 * (w0 + w1) if (w0 and w1) else 3.0) * (1.85 if is_voynich else 1.25))
-            th = max(2, int(round(w_eff)))
-            cv2.line(mask, (int(round(x0)), int(round(y0))), (int(round(x1)), int(round(y1))), 1, th)
-            # Round nib caps
-            rad0 = max(1, int(round((w0 or 3.0) * (0.85 if is_voynich else 0.55))))
-            rad1 = max(1, int(round((w1 or 3.0) * (0.85 if is_voynich else 0.55))))
-            cv2.circle(mask, (int(round(x0)), int(round(y0))), rad0, 1, -1)
-            cv2.circle(mask, (int(round(x1)), int(round(y1))), rad1, 1, -1)
+            y0, x0, w0 = pts[k]
+            y1, x1, w1 = pts[k + 1]
+            dy, dx = y1 - y0, x1 - x0
+            seg = math.hypot(dy, dx)
+            down_boost = max(-0.10, min(0.18, (dy / seg) * 0.22)) if seg > 1e-3 else 0.0
+            hwA = 0.52 * max(2.2, min(9.5, (w0 or 4.8) * 1.12)) * (1.0 + down_boost)
+            hwB = 0.52 * max(2.2, min(9.5, (w1 or 4.8) * 1.12)) * (1.0 + down_boost)
+            hxA, hyA = hwA * cos_n, -hwA * sin_n
+            hxB, hyB = hwB * cos_n, -hwB * sin_n
+            quad = np.array([
+                [x0 + hxA, y0 + hyA],
+                [x1 + hxB, y1 + hyB],
+                [x1 - hxB, y1 - hyB],
+                [x0 - hxA, y0 - hyA],
+            ], dtype=np.int32)
+            cv2.fillPoly(mask, [quad], 1)
+            cv2.line(mask, (int(round(x0)), int(round(y0))), (int(round(x1)), int(round(y1))), 1, max(1, int(round(0.28 * (hwA + hwB)))))
     return mask
 
 
@@ -125,14 +142,18 @@ def evaluate_page_stage3(
 
             cur_first_pt = None
             cur_last_pt = None
+            is_dot_arch = bool(c_stk and len(c_stk) == 1 and len(c_stk[0]) <= 1)
+            is_diac_or_dot = bool(
+                g.get("is_dot") or g.get("is_diacritic") or g.get("composition_rule") == "serafini_diacritic" or is_dot_arch
+            )
 
             if c_stk:
                 inst_h_mm = max(0.6, (gb[2] - gb[0]) / px_per_mm)
                 inst_w_mm = max(0.6, (gb[3] - gb[1]) / px_per_mm)
                 arch_h_mm = max(0.6, float(arch.get("mean_height_mm", 2.0)))
                 arch_w_mm = max(0.6, float(arch.get("mean_width_mm", 1.8)))
-                sy = float(np.clip(inst_h_mm / arch_h_mm, 0.40, 2.20))
-                sx = float(np.clip(inst_w_mm / arch_w_mm, 0.40, 2.20))
+                sy = float(np.clip(inst_h_mm / arch_h_mm, 0.62, 1.50))
+                sx = float(np.clip(inst_w_mm / arch_w_mm, 0.62, 1.50))
                 scale_y_px = px_per_mm * sy
                 scale_x_px = px_per_mm * sx
 
@@ -141,7 +162,7 @@ def evaluate_page_stage3(
                         (
                             gcy + p[0] * scale_y_px,
                             gcx + p[1] * scale_x_px,
-                            max(1.2, p[2] * px_per_mm * 0.5 * (sy + sx)),
+                            max(1.2, p[2] * px_per_mm),
                         )
                         for p in sm
                     ]
@@ -160,18 +181,18 @@ def evaluate_page_stage3(
                         cur_last_pt = pts_local[-1]
                         st3_strokes.append(pts_local)
 
-            # Seraphinianus: Cursive ligature connection
-            if not is_voynich and last_exit_pt and cur_first_pt:
-                dx = cur_first_pt[1] - last_exit_pt[1]
-                dy = cur_first_pt[0] - last_exit_pt[0]
-                gap = np.hypot(dx, dy)
-                if gap < 8.5 * px_per_mm:
-                    c1 = (last_exit_pt[0] + 0.15 * dy, last_exit_pt[1] + 0.40 * dx, last_exit_pt[2])
-                    c2 = (cur_first_pt[0] - 0.15 * dy, cur_first_pt[1] - 0.40 * dx, cur_first_pt[2])
-                    st3_strokes.append([last_exit_pt, c1, c2, cur_first_pt])
-
-            if cur_last_pt:
-                last_exit_pt = cur_last_pt
+            # Seraphinianus: Cursive ligature connection (ONLY between main-body characters!)
+            if not is_voynich and not is_diac_or_dot:
+                if last_exit_pt and cur_first_pt:
+                    dx = cur_first_pt[1] - last_exit_pt[1]
+                    dy = cur_first_pt[0] - last_exit_pt[0]
+                    gap = np.hypot(dx, dy)
+                    if dx >= -0.35 * px_per_mm and gap < 2.6 * px_per_mm:
+                        c1 = (last_exit_pt[0] + 0.15 * dy, last_exit_pt[1] + 0.40 * dx, last_exit_pt[2])
+                        c2 = (cur_first_pt[0] - 0.15 * dy, cur_first_pt[1] - 0.40 * dx, cur_first_pt[2])
+                        st3_strokes.append([last_exit_pt, c1, c2, cur_first_pt])
+                if cur_last_pt:
+                    last_exit_pt = cur_last_pt
 
         mask_st3 = rasterize_strokes_px(st3_strokes, (H_local, W_local), is_voynich=is_voynich)
 

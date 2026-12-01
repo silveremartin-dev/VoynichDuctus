@@ -460,18 +460,21 @@ class ForgerGlyphComposer:
         cls,
         st: Dict[str, Any],
         ppm: float,
-        min_char_w_mm: float = 1.10,
+        min_char_w_mm: float = 1.35,
     ) -> List[Dict[str, Any]]:
         """
-        Splits a continuous cursive stroke into character units at baseline ligature valleys.
-        A ligature valley occurs where:
-          1. The stroke reaches near the lower baseline of the word (high Y in image coordinates).
-          2. The stroke moves from left to right (X increases).
-          3. The stroke transitions from downward (entering foot) to upward/forward (exiting to next letter).
-          4. Horizontal distance from previous split is >= min_char_w_mm.
+        Splits a continuous cursive Seraphinianus stroke into individual character units at
+        rightward baseline ligature transitions while protecting single closed loops ('0', 'o', '6', '8'):
+          1. Never splits short/single characters (`span_x_mm < 2.85 mm`) or compact closed loops.
+          2. Finds smooth baseline minima (`y` local maxima near `base_y`) moving left-to-right
+             (`dx > 0`) separated by `>= min_char_w_mm`.
+          3. Fallback ligature cut on very wide unsplit cursive runs (`> 5.2 mm`) at the deepest
+             right-moving baseline valley so giant multi-letter chunks (`10+ mm`) never pollute the alphabet.
         """
+        from scipy.ndimage import gaussian_filter1d
+
         pts = st.get("points", [])
-        if not pts or len(pts) < 8 or st.get("is_diacritic", False) or st.get("is_impact", False):
+        if not pts or len(pts) < 10 or st.get("is_diacritic", False) or st.get("is_impact", False):
             return [st]
 
         mm_per_px = 1.0 / max(1e-4, ppm)
@@ -480,41 +483,85 @@ class ForgerGlyphComposer:
         xs = arr[:, 1]
         N = len(pts)
 
-        span_x_mm = (xs.max() - xs.min()) * mm_per_px
-        if span_x_mm < min_char_w_mm * 1.5:
+        span_x_mm = float(xs.max() - xs.min()) * mm_per_px
+        span_y_mm = float(ys.max() - ys.min()) * mm_per_px
+        # Single character or narrow vertical sign (e.g. '/', '6', '8', '0', 'e', 'l'): keep intact!
+        if span_x_mm < 2.85:
+            return [st]
+        # Compact closed-loop sign (like '0'/'Φ' in L028_W04): start & end close or aspect < 1.25
+        end_dist_mm = math.hypot(float(ys[-1] - ys[0]), float(xs[-1] - xs[0])) * mm_per_px
+        if span_x_mm <= 4.40 and (end_dist_mm <= 1.20 or (span_x_mm / max(0.5, span_y_mm)) <= 1.15):
             return [st]
 
-        base_y = float(np.percentile(ys, 75))
+        ys_s = gaussian_filter1d(ys.astype(np.float64), sigma=1.2, mode="nearest")
+        xs_s = gaussian_filter1d(xs.astype(np.float64), sigma=1.2, mode="nearest")
+        base_y = float(np.percentile(ys_s, 72))
+        y_lo = base_y - 0.65 * ppm
+        y_hi = base_y + 1.05 * ppm
+
+        # Gather candidate rightward baseline valleys (local maxima of y_s)
+        cands: List[Tuple[float, int]] = []
+        for i in range(4, N - 4):
+            if not (y_lo <= ys_s[i] <= y_hi):
+                continue
+            dx_local = xs_s[i + 2] - xs_s[i - 2]
+            if dx_local <= 0.15 * ppm:
+                continue
+            # Local maximum of y_s (bottom of letter foot transitioning rightward to next letter)
+            if ys_s[i] >= ys_s[i - 1] and ys_s[i] >= ys_s[i + 1]:
+                # Score favors points closest to baseline moving steadily right
+                score = float(dx_local) - 0.35 * abs(ys_s[i] - base_y)
+                cands.append((score, i))
+
+        # Greedily select well-spaced rightward split indices in monotonic X order
         splits = [0]
-        last_split_x = xs[0]
-
-        for i in range(3, N - 3):
-            if ys[i] < base_y - 0.40 * ppm:
-                continue
-            dx_local = xs[i + 2] - xs[i - 2]
-            if dx_local <= 0.2:
-                continue
-            is_peak_y = (
-                ys[i] >= ys[i - 1] and ys[i] >= ys[i + 1] and
-                ys[i] >= ys[i - 2] and ys[i] >= ys[i + 2]
-            )
-            if not is_peak_y:
-                continue
-
-            dx_from_last_mm = (xs[i] - last_split_x) * mm_per_px
-            dx_to_end_mm = (xs[-1] - xs[i]) * mm_per_px
-            if dx_from_last_mm >= min_char_w_mm and dx_to_end_mm >= min_char_w_mm:
+        last_split_idx = 0
+        last_split_x = float(xs[0])
+        for _sc, i in sorted(cands, key=lambda t: t[1]):
+            dx_from_last_mm = (float(xs[i]) - last_split_x) * mm_per_px
+            dx_to_end_mm = (float(xs.max()) - float(xs[i])) * mm_per_px
+            if i - last_split_idx >= 5 and dx_from_last_mm >= min_char_w_mm and dx_to_end_mm >= min_char_w_mm * 0.85:
                 splits.append(i)
-                last_split_x = xs[i]
-
+                last_split_idx = i
+                last_split_x = float(xs[i])
         splits.append(N)
+
+        # Fallback: split any remaining overly-wide cursive run (> 5.2 mm) at its best rightward midpoint
+        refined_splits = [splits[0]]
+        for k in range(len(splits) - 1):
+            a, b = splits[k], splits[k + 1]
+            seg_w_mm = (float(xs[a:b].max()) - float(xs[a:b].min())) * mm_per_px if b > a else 0.0
+            if seg_w_mm > 5.2 and (b - a) >= 16:
+                n_chunks = max(2, int(round(seg_w_mm / 3.0)))
+                x_min_s, x_max_s = float(xs[a:b].min()), float(xs[a:b].max())
+                prev_cut = a
+                for ci in range(1, n_chunks):
+                    target_x = x_min_s + (x_max_s - x_min_s) * (float(ci) / float(n_chunks))
+                    # Find best rightward point near target_x near baseline
+                    best_j = None
+                    best_cost = 1e9
+                    for j in range(prev_cut + 5, b - 5):
+                        dx_j = xs_s[min(N - 1, j + 2)] - xs_s[max(0, j - 2)]
+                        if dx_j <= 0.0:
+                            continue
+                        cost = abs(float(xs[j]) - target_x) * mm_per_px + 0.45 * abs(float(ys_s[j]) - base_y) * mm_per_px
+                        if cost < best_cost:
+                            best_cost = cost
+                            best_j = j
+                    if best_j is not None and (best_j - prev_cut) >= 5 and (b - best_j) >= 5:
+                        refined_splits.append(best_j)
+                        prev_cut = best_j
+            refined_splits.append(b)
+        splits = sorted(set(refined_splits))
+
         if len(splits) <= 2:
             return [st]
 
         sub_strokes = []
         for k in range(len(splits) - 1):
             idx0, idx1 = splits[k], splits[k + 1]
-            sub_pts = pts[idx0:idx1]
+            # Include 1-point overlap at boundary so cursive segments meet cleanly without gaps
+            sub_pts = pts[idx0 : min(N, idx1 + 1)]
             if len(sub_pts) < 2:
                 continue
             arc_mm = float(np.sum(np.hypot(
@@ -678,17 +725,24 @@ class ForgerGlyphComposer:
                 })
 
             # 2. Group remaining low/medium strokes by physical touch (`clearance <= 0.38 mm`) + Humanist Bowl Rules
-            # Identify overhead plumes / marks (e.g. overhead loop of 'sh', sits in top half of word above base strokes)
+            # Identify genuine nearby overhead plumes (e.g. 'sh' plume sitting 0.0-1.55 mm directly above a base stroke)
+            # Enforce strict physical extent & vertical gap limits so distant strokes NEVER form tall Franken-glyphs!
             is_overhead = [False] * n_s
             for i in range(n_s):
                 if assigned[i] or infos[i]["is_tall_stem"] or infos[i]["is_closed_bowl"]:
                     continue
-                # If stroke is small-to-medium (h_mm <= 1.85, w_mm <= 2.25) and has a substantive base stroke beneath it
-                has_base = any(
-                    j != i and not assigned[j] and (infos[j]["raw_y0"] >= infos[i]["raw_y1"] - max(2, int(round(0.25 * ppm))))
-                    and max(0.0, min(infos[i]["raw_x1"], infos[j]["raw_x1"]) - max(infos[i]["raw_x0"], infos[j]["raw_x0"])) * mm_per_px >= 0.12
-                    for j in range(n_s)
-                )
+                if infos[i]["h_mm"] > 1.85 or infos[i]["w_mm"] > 3.10:
+                    continue
+                has_base = False
+                for j in range(n_s):
+                    if j == i or assigned[j]:
+                        continue
+                    v_gap_mm = (infos[j]["raw_y0"] - infos[i]["raw_y1"]) * mm_per_px
+                    ov_x_mm = max(0.0, min(infos[i]["raw_x1"], infos[j]["raw_x1"]) - max(infos[i]["raw_x0"], infos[j]["raw_x0"])) * mm_per_px
+                    dx_cx_mm = abs(infos[i]["cx"] - infos[j]["cx"]) * mm_per_px
+                    if -0.25 <= v_gap_mm <= 1.55 and (ov_x_mm >= 0.20 or dx_cx_mm <= 1.15):
+                        has_base = True
+                        break
                 if has_base:
                     is_overhead[i] = True
 
@@ -759,22 +813,25 @@ class ForgerGlyphComposer:
                     "composition_rule": "physical_touch" if len(cur_grp) > 1 else "single_stroke",
                 })
 
-            # Attach overhead plumes to the best matching group beneath them
+            # Attach overhead plumes ONLY to a genuinely close base group directly beneath them (<= 1.65 mm gap!)
             for oh_idx in range(n_s):
                 if not is_overhead[oh_idx] or assigned[oh_idx]:
                     continue
                 oh_cx = infos[oh_idx]["cx"]
-                cand_grps = [
-                    g for g in word_groups
-                    if min(infos[k]["raw_y0"] for k in g["indices"]) >= infos[oh_idx]["raw_y1"] - max(2, int(round(0.25 * ppm)))
-                ]
-                if not cand_grps:
-                    cand_grps = list(word_groups)
+                cand_grps = []
+                for g in word_groups:
+                    g_y0 = min(infos[k]["raw_y0"] for k in g["indices"])
+                    g_x0 = min(infos[k]["raw_x0"] for k in g["indices"])
+                    g_x1 = max(infos[k]["raw_x1"] for k in g["indices"])
+                    g_cx = 0.5 * (g_x0 + g_x1)
+                    v_gap_mm = (g_y0 - infos[oh_idx]["raw_y1"]) * mm_per_px
+                    dx_mm = abs(g_cx - oh_cx) * mm_per_px
+                    comb_h_mm = (max(infos[k]["raw_y1"] for k in g["indices"]) - min(g_y0, infos[oh_idx]["raw_y0"])) * mm_per_px
+                    if -0.30 <= v_gap_mm <= 1.65 and dx_mm <= 1.65 and comb_h_mm <= 4.60:
+                        cand_grps.append((dx_mm + 0.5 * max(0.0, v_gap_mm), g))
                 if cand_grps:
-                    best_g = min(
-                        cand_grps,
-                        key=lambda g: abs(0.5 * (min(infos[k]["raw_x0"] for k in g["indices"]) + max(infos[k]["raw_x1"] for k in g["indices"])) - oh_cx)
-                    )
+                    cand_grps.sort(key=lambda t: t[0])
+                    best_g = cand_grps[0][1]
                     best_g["indices"].append(oh_idx)
                     best_g["strokes"].append(strokes[oh_idx])
                     best_g["composition_rule"] = "overhead_attached"

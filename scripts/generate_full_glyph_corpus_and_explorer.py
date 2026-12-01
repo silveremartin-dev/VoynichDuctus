@@ -2560,70 +2560,66 @@ def generate_explorer_html(
             if (ptsYxw.length === 1) {{
                 const [py, px, pw] = ptsYxw[0];
                 ctx.beginPath();
-                ctx.arc(px, py, Math.max(1.2, (pw || 3.0) * (isVoynich ? 0.75 : 0.55)), 0, Math.PI * 2);
+                const rDot = isVoynich ? Math.max(1.4, (pw || 3.5) * 0.55) : Math.max(1.3, Math.min(3.6, (pw || 2.4) * 0.65));
+                ctx.arc(px, py, rDot, 0, Math.PI * 2);
                 ctx.fill();
                 return;
             }}
+
+            if (!isVoynich) {{
+                // Codex Seraphinianus: Crisp fine-tip cursive fountain/felt pen (segment-by-segment round strokes,
+                // ZERO self-intersecting bow-tie twists, wide-open 'e' eyes matching scan stroke thickness!)
+                for (let k = 0; k < ptsYxw.length - 1; k++) {{
+                    const [y0, x0, w0] = ptsYxw[k];
+                    const [y1, x1, w1] = ptsYxw[k + 1];
+                    const wSeg = Math.max(1.35, Math.min(3.6, 0.5 * ((w0 || 2.4) + (w1 || 2.4)) * 0.85));
+                    ctx.beginPath();
+                    ctx.lineWidth = wSeg;
+                    ctx.moveTo(x0, y0);
+                    ctx.lineTo(x1, y1);
+                    ctx.stroke();
+                }}
+                return;
+            }}
+
+            // Voynich Manuscript: Authentic 40° beveled split goose quill swept segment-by-segment!
+            // Produces true thick downstroke pleins & crisp 40° déliés with ZERO white bow-tie pinches!
             const nibRad = 40.0 * Math.PI / 180.0;
             const cosNib = Math.cos(nibRad);
             const sinNib = Math.sin(nibRad);
-            const leftPts = [];
-            const rightPts = [];
+            const n = ptsYxw.length;
 
-            // 1. Initial 40° Chisel Attack Footprint (authentic medieval triangular nib landing tooth)
-            if (isVoynich && ptsYxw.length >= 2) {{
-                const [y0, x0, w0] = ptsYxw[0];
-                const wAtk = Math.max(1.5, (w0 || 3.0) * 0.70);
-                const atkX = x0 - wAtk * 0.70 * cosNib;
-                const atkY = y0 - wAtk * 0.85 * sinNib;
-                leftPts.push([atkX, atkY]);
-            }}
-
-            for (let k = 0; k < ptsYxw.length; k++) {{
-                const [y, x, rawW] = ptsYxw[k];
-                const kPrev = Math.max(0, k - 1);
-                const kNext = Math.min(ptsYxw.length - 1, k + 1);
-                const dy = ptsYxw[kNext][0] - ptsYxw[kPrev][0];
-                const dx = ptsYxw[kNext][1] - ptsYxw[kPrev][1];
+            for (let k = 0; k < n - 1; k++) {{
+                const [y0, x0, w0] = ptsYxw[k];
+                const [y1, x1, w1] = ptsYxw[k + 1];
+                const dy = y1 - y0;
+                const dx = x1 - x0;
                 const seg = Math.hypot(dy, dx);
-                let nx = 0, ny = 1;
-                let wEff = Math.max(2.8, (rawW || 3.0) * (isVoynich ? 1.85 : 1.25));
-                if (seg > 1e-3) {{
-                    nx = -dy / seg;
-                    ny = dx / seg;
-                    if (isVoynich) {{
-                        const theta = Math.atan2(-dy, dx);
-                        const bevel = Math.max(0.68, Math.abs(Math.sin(theta - nibRad)));
-                        const downWeight = Math.max(-0.15, Math.min(0.25, (dy / seg) * 0.30));
-                        wEff = wEff * bevel * (1.0 + downWeight);
-                        // Blend perpendicular normal with 40° fixed chisel edge vector
-                        const blendNx = 0.70 * nx + 0.30 * cosNib;
-                        const blendNy = 0.70 * ny - 0.30 * sinNib;
-                        const bLen = Math.hypot(blendNx, blendNy) || 1.0;
-                        nx = blendNx / bLen;
-                        ny = blendNy / bLen;
-                    }}
-                }}
-                const hw = (isVoynich ? 0.52 : 0.50) * wEff;
-                leftPts.push([x + nx * hw, y + ny * hw]);
-                rightPts.push([x - nx * hw, y - ny * hw]);
-            }}
-            ctx.beginPath();
-            ctx.moveTo(leftPts[0][0], leftPts[0][1]);
-            for (let k = 1; k < leftPts.length; k++) ctx.lineTo(leftPts[k][0], leftPts[k][1]);
-            for (let k = rightPts.length - 1; k >= 0; k--) ctx.lineTo(rightPts[k][0], rightPts[k][1]);
-            ctx.closePath();
-            ctx.fill();
+                const downBoost = seg > 1e-3 ? Math.max(-0.10, Math.min(0.18, (dy / seg) * 0.22)) : 0.0;
+                const wA = Math.max(2.2, Math.min(9.5, (w0 || 4.8) * 1.12)) * (1.0 + downBoost);
+                const wB = Math.max(2.2, Math.min(9.5, (w1 || 4.8) * 1.12)) * (1.0 + downBoost);
+                const hwA = 0.52 * wA;
+                const hwB = 0.52 * wB;
 
-            // Round nib caps at start and end endpoints for complete calque ink coverage
-            const [yS, xS, wS] = ptsYxw[0];
-            ctx.beginPath();
-            ctx.arc(xS, yS, Math.max(1.2, (wS || 3.0) * (isVoynich ? 0.85 : 0.55)), 0, Math.PI * 2);
-            ctx.fill();
-            const [yE, xE, wE] = ptsYxw[ptsYxw.length - 1];
-            ctx.beginPath();
-            ctx.arc(xE, yE, Math.max(1.2, (wE || 3.0) * (isVoynich ? 0.85 : 0.55)), 0, Math.PI * 2);
-            ctx.fill();
+                // 40° chisel edge vector (cosNib, -sinNib) in canvas coordinates (Y downward)
+                const hxA = hwA * cosNib, hyA = -hwA * sinNib;
+                const hxB = hwB * cosNib, hyB = -hwB * sinNib;
+
+                ctx.beginPath();
+                ctx.moveTo(x0 + hxA, y0 + hyA);
+                ctx.lineTo(x1 + hxB, y1 + hyB);
+                ctx.lineTo(x1 - hxB, y1 - hyB);
+                ctx.lineTo(x0 - hxA, y0 - hyA);
+                ctx.closePath();
+                ctx.fill();
+
+                // Hairline minimum ink spine so 40° NE-SW déliés stay crisp and unbroken
+                ctx.beginPath();
+                ctx.lineWidth = Math.max(1.3, 0.28 * 0.5 * (wA + wB));
+                ctx.moveTo(x0, y0);
+                ctx.lineTo(x1, y1);
+                ctx.stroke();
+            }}
         }}
 
         function drawVirtualParchmentBackground(ctx, W, H, isVoynich) {{
@@ -2693,21 +2689,27 @@ def generate_explorer_html(
 
                         let curFirstPt = null;
                         let curLastPt = null;
+                        const archCur = archMap[g.canonical_type];
+                        const isDotArch = Boolean(archCur && Array.isArray(archCur.canonical_strokes_mm) && archCur.canonical_strokes_mm.length === 1 && archCur.canonical_strokes_mm[0].length <= 1);
+                        const isDiacOrDot = Boolean(
+                            g.is_dot || g.is_diacritic || g.composition_rule === 'serafini_diacritic' || isDotArch
+                        );
 
                         if (canvasRenderMode === 'forger_canonical') {{
-                            const arch = archMap[g.canonical_type];
+                            const arch = archCur;
                             const cStrokes = (arch && Array.isArray(arch.canonical_strokes_mm) && arch.canonical_strokes_mm.length > 0) ? arch.canonical_strokes_mm : null;
                             if (cStrokes) {{
                                 const gcy = 0.5 * (gy0 + gy1) * scaleY;
                                 const gcx = 0.5 * (gx0 + gx1) * scaleX;
-                                const instHmm = Math.max(0.6, (gy1 - gy0) / pxPerMm);
-                                const instWmm = Math.max(0.6, (gx1 - gx0) / pxPerMm);
+                                const instHmm = Math.max(0.6, ((gy1 - gy0) * scaleY) / pxPerMm);
+                                const instWmm = Math.max(0.6, ((gx1 - gx0) * scaleX) / pxPerMm);
                                 const archHmm = Math.max(0.6, arch.mean_height_mm || 2.0);
                                 const archWmm = Math.max(0.6, arch.mean_width_mm || 1.8);
-                                const sy = Math.min(2.20, Math.max(0.40, instHmm / archHmm));
-                                const sx = Math.min(2.20, Math.max(0.40, instWmm / archWmm));
+                                const sy = Math.min(1.50, Math.max(0.62, instHmm / archHmm));
+                                const sx = Math.min(1.50, Math.max(0.62, instWmm / archWmm));
                                 cStrokes.forEach(stMm => {{
-                                    const ptsPx = stMm.map(p => [gcy + p[0] * pxPerMm * sy, gcx + p[1] * pxPerMm * sx, Math.max(1.2, p[2] * pxPerMm * 0.5 * (sy + sx))]);
+                                    // Preserve authentic bbox-centered vertical/horizontal alignment + fixed physical nib width in mm
+                                    const ptsPx = stMm.map(p => [gcy + p[0] * pxPerMm * sy, gcx + p[1] * pxPerMm * sx, Math.max(1.2, p[2] * pxPerMm)]);
                                     if (ptsPx.length > 0) {{
                                         if (!curFirstPt) curFirstPt = ptsPx[0];
                                         curLastPt = ptsPx[ptsPx.length - 1];
@@ -2735,18 +2737,21 @@ def generate_explorer_html(
                             }});
                         }}
 
-                        // Connect consecutive character archetypes in Seraphinianus words with smooth cursive ligatures
-                        if (!isVoynich && canvasRenderMode === 'forger_canonical' && lastWordExitPt && curFirstPt) {{
-                            const gapPx = Math.hypot(curFirstPt[0] - lastWordExitPt[0], curFirstPt[1] - lastWordExitPt[1]);
-                            if (gapPx < 8.5 * pxPerMm) {{
+                        // Connect consecutive main-body cursive character archetypes in Seraphinianus words
+                        // (NEVER connect floating dots/diacritics or bridge across wide gaps!)
+                        if (!isVoynich && canvasRenderMode === 'forger_canonical' && !isDiacOrDot) {{
+                            if (lastWordExitPt && curFirstPt) {{
                                 const dxL = curFirstPt[1] - lastWordExitPt[1];
                                 const dyL = curFirstPt[0] - lastWordExitPt[0];
-                                const c1 = [lastWordExitPt[0] + 0.15 * dyL, lastWordExitPt[1] + 0.40 * dxL, (lastWordExitPt[2] || 2.5)];
-                                const c2 = [curFirstPt[0] - 0.15 * dyL, curFirstPt[1] - 0.40 * dxL, (curFirstPt[2] || 2.5)];
-                                drawForgerStrokeRibbon(ctx, [lastWordExitPt, c1, c2, curFirstPt], drawCol, false);
+                                const gapPx = Math.hypot(dyL, dxL);
+                                if (dxL >= -0.35 * pxPerMm && gapPx < 2.6 * pxPerMm) {{
+                                    const c1 = [lastWordExitPt[0] + 0.15 * dyL, lastWordExitPt[1] + 0.40 * dxL, (lastWordExitPt[2] || 2.2)];
+                                    const c2 = [curFirstPt[0] - 0.15 * dyL, curFirstPt[1] - 0.40 * dxL, (curFirstPt[2] || 2.2)];
+                                    drawForgerStrokeRibbon(ctx, [lastWordExitPt, c1, c2, curFirstPt], drawCol, false);
+                                }}
                             }}
+                            if (curLastPt) lastWordExitPt = curLastPt;
                         }}
-                        if (curLastPt) lastWordExitPt = curLastPt;
                         ctx.restore();
                     }});
                 }});

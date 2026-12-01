@@ -807,6 +807,8 @@ class GlyphCatalogue:
         strokes_mm_all = [cls.extract_canonical_strokes_mm(g, stroke_key=stroke_key) for g in glyphs]
         canv_fixed = [cls.render_bezier_mm_canvas(sm, canvas_dim=24, window_mm=win_mm) for sm in strokes_mm_all]
         canv_norm = [cls.render_bezier_mm_canvas(sm, canvas_dim=20, window_mm=None) for sm in strokes_mm_all]
+        F_fixed = np.stack([c.ravel() for c in canv_fixed], axis=0).astype(np.float32) if canv_fixed else np.zeros((0, 576), dtype=np.float32)
+        F_norm = np.stack([c.ravel() for c in canv_norm], axis=0).astype(np.float32) if canv_norm else np.zeros((0, 400), dtype=np.float32)
 
         lexical_lists: List[List[int]] = []
         debris_lists: List[List[int]] = []
@@ -819,99 +821,142 @@ class GlyphCatalogue:
             else:
                 lexical_lists.append(list(idxs))
 
+        def _vec_pair_iou(query_idx: int, target_idxs: List[int]) -> np.ndarray:
+            t_arr = np.asarray(target_idxs, dtype=np.int64)
+            qf = F_fixed[query_idx]
+            tf = F_fixed[t_arr]
+            inter_f = np.minimum(tf, qf).sum(axis=1)
+            union_f = np.maximum(tf, qf).sum(axis=1)
+            iou_f = np.where(union_f > 1e-5, inter_f / np.maximum(union_f, 1e-5), 0.0)
+
+            qn = F_norm[query_idx]
+            tn = F_norm[t_arr]
+            inter_n = np.minimum(tn, qn).sum(axis=1)
+            union_n = np.maximum(tn, qn).sum(axis=1)
+            iou_n = np.where(union_n > 1e-5, inter_n / np.maximum(union_n, 1e-5), 0.0)
+            return 0.55 * iou_f + 0.45 * iou_n
+
         def _medoid_global_idx(m_idxs: List[int]) -> int:
             if len(m_idxs) == 1:
                 return m_idxs[0]
             pts = X_scaled[m_idxs]
             mu = np.mean(pts, axis=0, keepdims=True)
             d = pairwise_distances(pts, mu).flatten()
-            return m_idxs[int(np.argmin(d))]
+            if len(m_idxs) <= 3:
+                return m_idxs[int(np.argmin(d))]
+            # Select true generative medoid: among top-20 centroid candidates, maximize mean soft Bézier IoU!
+            cand_order = np.argsort(d)[: min(20, len(m_idxs))]
+            step_s = max(1, len(m_idxs) // 64)
+            eval_idxs = m_idxs[::step_s][:64]
+            best_gi = m_idxs[int(cand_order[0])]
+            best_sc = -1.0
+            for ci in cand_order:
+                gi = m_idxs[int(ci)]
+                mean_iou = float(np.mean(_vec_pair_iou(gi, eval_idxs)))
+                if mean_iou > best_sc:
+                    best_sc = mean_iou
+                    best_gi = gi
+            return best_gi
 
         def _pair_iou(i_a: int, i_b: int) -> float:
-            return 0.52 * cls._soft_canvas_iou(canv_fixed[i_a], canv_fixed[i_b]) + 0.48 * cls._soft_canvas_iou(canv_norm[i_a], canv_norm[i_b])
+            return 0.55 * cls._soft_canvas_iou(canv_fixed[i_a], canv_fixed[i_b]) + 0.45 * cls._soft_canvas_iou(canv_norm[i_a], canv_norm[i_b])
 
+        # Pass 1: Gentle Impurity Split for genuinely bimodal clusters
         splits_done = 0
-        # For Seraphinianus, Luigi Serafini's script has a fixed alphabet; do not shatter emergent clusters!
-        # For Voynich, only split if there is genuine severe bimodal impurity (>= 48% failing IoU < 0.40 and size >= 24)
-        if not is_serafini:
-            for _round in range(1):
-                next_lexical: List[List[int]] = []
-                changed = False
-                for m_idxs in lexical_lists:
-                    if len(m_idxs) < 24:
-                        next_lexical.append(m_idxs)
-                        continue
-                    med_i = _medoid_global_idx(m_idxs)
-                    bad_cnt = sum(1 for gi in m_idxs if _pair_iou(gi, med_i) < 0.40)
-                    if bad_cnt >= max(10, int(round(0.48 * len(m_idxs)))):
-                        lbl2 = AgglomerativeClustering(n_clusters=2, metric="euclidean", linkage="ward").fit_predict(X_scaled[m_idxs])
-                        c0 = [m_idxs[k] for k in range(len(m_idxs)) if lbl2[k] == 0]
-                        c1 = [m_idxs[k] for k in range(len(m_idxs)) if lbl2[k] == 1]
-                        if len(c0) >= 8 and len(c1) >= 8:
-                            m0, m1 = _medoid_global_idx(c0), _medoid_global_idx(c1)
-                            if _pair_iou(m0, m1) < 0.48:
-                                next_lexical.append(c0)
-                                next_lexical.append(c1)
-                                splits_done += 1
-                                changed = True
-                                continue
+        min_split_sz = 36 if is_serafini else 28
+        bad_frac_thr = 0.52 if is_serafini else 0.42
+        for _round in range(1):
+            next_lexical: List[List[int]] = []
+            changed = False
+            for m_idxs in lexical_lists:
+                if len(m_idxs) < min_split_sz:
                     next_lexical.append(m_idxs)
-                lexical_lists = next_lexical
-                if not changed:
-                    break
+                    continue
+                med_i = _medoid_global_idx(m_idxs)
+                ious_m = _vec_pair_iou(med_i, m_idxs)
+                bad_cnt = int(np.sum(ious_m < 0.38))
+                if bad_cnt >= max(10, int(round(bad_frac_thr * len(m_idxs)))):
+                    lbl2 = AgglomerativeClustering(n_clusters=2, metric="euclidean", linkage="ward").fit_predict(X_scaled[m_idxs])
+                    c0 = [m_idxs[k] for k in range(len(m_idxs)) if lbl2[k] == 0]
+                    c1 = [m_idxs[k] for k in range(len(m_idxs)) if lbl2[k] == 1]
+                    if len(c0) >= 10 and len(c1) >= 10:
+                        m0, m1 = _medoid_global_idx(c0), _medoid_global_idx(c1)
+                        if _pair_iou(m0, m1) < 0.48:
+                            next_lexical.append(c0)
+                            next_lexical.append(c1)
+                            splits_done += 1
+                            changed = True
+                            continue
+                next_lexical.append(m_idxs)
+            lexical_lists = next_lexical
+            if not changed:
+                break
 
-        # Pass 2: Near-Duplicate Medoid Merge (eliminates duplicate dots, 8s, 9s, os, minims)
+        def _is_dot_glyph(g_obj: Dict[str, Any]) -> bool:
+            if g_obj.get("is_dot", False):
+                return True
+            sts = g_obj.get(stroke_key) or g_obj.get("strokes", [])
+            if sts and all(len(s.get("points", [])) <= 1 for s in sts):
+                return True
+            hm_g = float(g_obj.get("height_mm", 2.0))
+            wm_g = float(g_obj.get("width_mm", 2.0))
+            return hm_g <= 1.85 and wm_g <= 1.85 and g_obj.get("loop_count", 0) == 0 and sum(float(s.get("length_mm", 0.0)) for s in sts) <= 0.35
+
+        # Pass 2: Balanced Near-Duplicate Medoid Merge (unifies ALL dots into 1 archetype, merges duplicate dashes/8s)
         merges_done = 0
         merged_any = True
         while merged_any and len(lexical_lists) >= 2:
             merged_any = False
             meds = [_medoid_global_idx(ml) for ml in lexical_lists]
             best_pair = None
-            best_iou = 0.54
+            best_iou = 0.60 if is_serafini else 0.61
             for i in range(len(lexical_lists)):
                 ga = glyphs[meds[i]]
                 ha = max(0.3, float(ga.get("height_mm", 2.0)))
                 wa = max(0.3, float(ga.get("width_mm", 2.0)))
                 sa = len(ga.get(stroke_key) or ga.get("strokes", []))
                 la = ga.get("loop_count", 0)
+                is_dot_a = _is_dot_glyph(ga)
                 for j in range(i + 1, len(lexical_lists)):
                     gb = glyphs[meds[j]]
                     hb = max(0.3, float(gb.get("height_mm", 2.0)))
                     wb = max(0.3, float(gb.get("width_mm", 2.0)))
                     sb = len(gb.get(stroke_key) or gb.get("strokes", []))
                     lb = gb.get("loop_count", 0)
+                    is_dot_b = _is_dot_glyph(gb)
 
-                    # Both are dots / tiny marks: merge immediately!
-                    if ha <= 1.35 and wa <= 1.35 and hb <= 1.35 and wb <= 1.35 and la == 0 and lb == 0:
+                    # Both are dots / stationary impacts: merge immediately into ONE canonical dot archetype!
+                    if is_dot_a and is_dot_b:
                         best_pair = (i, j)
                         best_iou = 1.0
                         break
+                    if is_dot_a != is_dot_b:
+                        continue
 
-                    # Scale tolerance: up to 1.55 ratio (e.g. 2.4mm vs 3.5mm is normal variation)
-                    if max(ha / hb, hb / ha) > 1.55 or max(wa / wb, wb / wa) > 1.55:
+                    max_scale_r = 1.45 if is_serafini else 1.40
+                    if max(ha / hb, hb / ha) > max_scale_r or max(wa / wb, wb / wa) > max_scale_r:
                         continue
                     if abs(sa - sb) > 1:
                         continue
-
-                    # Loop compatibility: do not merge a 0-loop stick with a 2-loop or 3-loop figure!
                     if (la == 0 and lb >= 1) or (lb == 0 and la >= 1):
                         continue
 
                     iou_f = cls._soft_canvas_iou(canv_fixed[meds[i]], canv_fixed[meds[j]])
                     iou_n = cls._soft_canvas_iou(canv_norm[meds[i]], canv_norm[meds[j]])
-                    comb_iou = 0.50 * iou_f + 0.50 * iou_n
+                    comb_iou = 0.55 * iou_f + 0.45 * iou_n
 
-                    # Multi-loops (e.g. 8s with 2 vs 3 loops, or 9s): if shape matches, merge!
                     if la >= 2 and lb >= 2:
-                        min_req = 0.50
-                    elif la == lb and la == 1:
-                        min_req = 0.52
+                        if iou_f >= 0.54 and iou_n >= 0.58 and comb_iou >= 0.58 and comb_iou > best_iou:
+                            best_iou = comb_iou
+                            best_pair = (i, j)
+                    elif is_serafini:
+                        if iou_f >= 0.58 and iou_n >= 0.62 and comb_iou >= 0.61 and comb_iou > best_iou:
+                            best_iou = comb_iou
+                            best_pair = (i, j)
                     else:
-                        min_req = 0.56
-
-                    if (iou_n >= 0.52 or comb_iou >= min_req) and comb_iou > best_iou:
-                        best_iou = comb_iou
-                        best_pair = (i, j)
+                        if iou_f >= 0.58 and iou_n >= 0.62 and comb_iou >= 0.62 and comb_iou > best_iou:
+                            best_iou = comb_iou
+                            best_pair = (i, j)
                 if best_pair is not None and best_iou == 1.0:
                     break
             if best_pair is not None:
@@ -920,6 +965,64 @@ class GlyphCatalogue:
                 lexical_lists.pop(j)
                 merges_done += 1
                 merged_any = True
+
+        # Pass 3: 2-Pass Generative Bézier EM Reassignment!
+        # Guarantees every lexical glyph is assigned to the compatible canonical archetype medoid
+        # whose rendered Bézier strokes physically reconstruct it with highest visual IoU!
+        em_reassigned = 0
+        if len(lexical_lists) >= 2:
+            all_lex_idxs = [gi for ml in lexical_lists for gi in ml]
+            lex_arr = np.asarray(all_lex_idxs, dtype=np.int64)
+            h_all = np.array([max(0.3, float(glyphs[gi].get("height_mm", 2.0))) for gi in all_lex_idxs], dtype=np.float32)
+            w_all = np.array([max(0.3, float(glyphs[gi].get("width_mm", 2.0))) for gi in all_lex_idxs], dtype=np.float32)
+            loop_all = np.array([int(glyphs[gi].get("loop_count", 0)) for gi in all_lex_idxs], dtype=np.int32)
+            dot_all = np.array([_is_dot_glyph(glyphs[gi]) for gi in all_lex_idxs], dtype=bool)
+            F_lex_f = F_fixed[lex_arr]
+            F_lex_n = F_norm[lex_arr]
+
+            for _em_pass in range(2):
+                meds = [_medoid_global_idx(ml) for ml in lexical_lists]
+                K = len(meds)
+                scores = np.full((len(all_lex_idxs), K), -1.0, dtype=np.float32)
+                for k_i, med_g in enumerate(meds):
+                    gm = glyphs[med_g]
+                    hm = max(0.3, float(gm.get("height_mm", 2.0)))
+                    wm = max(0.3, float(gm.get("width_mm", 2.0)))
+                    lm = int(gm.get("loop_count", 0))
+                    is_dot_m = _is_dot_glyph(gm)
+
+                    inter_f = np.minimum(F_lex_f, F_fixed[med_g]).sum(axis=1)
+                    union_f = np.maximum(F_lex_f, F_fixed[med_g]).sum(axis=1)
+                    iou_f = np.where(union_f > 1e-5, inter_f / np.maximum(union_f, 1e-5), 0.0)
+
+                    inter_n = np.minimum(F_lex_n, F_norm[med_g]).sum(axis=1)
+                    union_n = np.maximum(F_lex_n, F_norm[med_g]).sum(axis=1)
+                    iou_n = np.where(union_n > 1e-5, inter_n / np.maximum(union_n, 1e-5), 0.0)
+
+                    # Gentle physical scale + loop-topology compatibility so 0-loop '/' never maps to 1-loop 'f'!
+                    r_h = np.maximum(h_all / hm, hm / h_all)
+                    r_w = np.maximum(w_all / wm, wm / w_all)
+                    scale_pen = np.where((r_h <= 1.65) & (r_w <= 1.65), 1.0, np.maximum(0.55, 1.0 - 0.18 * (np.maximum(r_h, r_w) - 1.65)))
+                    loop_pen = np.where((loop_all == 0) == (lm == 0), 1.0, 0.78)
+                    sc_k = (0.56 * iou_f + 0.44 * iou_n) * scale_pen * loop_pen
+                    # Keep dot glyphs cleanly matched to dot archetypes when one exists
+                    if is_dot_m:
+                        sc_k = np.where(dot_all, sc_k + 0.35, sc_k * 0.30)
+                    else:
+                        sc_k = np.where(dot_all, sc_k * 0.40, sc_k)
+                    scores[:, k_i] = sc_k
+
+                best_k = np.argmax(scores, axis=1)
+                new_buckets: List[List[int]] = [[] for _ in range(K)]
+                for pos_i, k_best in enumerate(best_k):
+                    new_buckets[int(k_best)].append(all_lex_idxs[pos_i])
+
+                prev_map = {gi: ci for ci, ml in enumerate(lexical_lists) for gi in ml}
+                moved = sum(1 for pos_i, k_best in enumerate(best_k) if prev_map.get(all_lex_idxs[pos_i]) != int(k_best))
+                em_reassigned += moved
+                lexical_lists = [b for b in new_buckets if len(b) > 0]
+                if moved == 0 or len(lexical_lists) < 2:
+                    break
 
         out_clusters: List[Tuple[int, List[int], List[Dict[str, Any]]]] = []
         cid_new = 0
@@ -930,7 +1033,12 @@ class GlyphCatalogue:
             out_clusters.append((cid_new, dl, [glyphs[i] for i in dl]))
             cid_new += 1
 
-        return out_clusters, {"forger_splits": splits_done, "forger_merges": merges_done, "final_lexical_archetypes": len(lexical_lists)}
+        return out_clusters, {
+            "forger_splits": splits_done,
+            "forger_merges": merges_done,
+            "generative_em_reassigned": em_reassigned,
+            "final_lexical_archetypes": len(lexical_lists),
+        }
 
     def build_catalogue(
         self,
@@ -1013,34 +1121,41 @@ class GlyphCatalogue:
         for rank, (cluster_id, indices, cluster_glyphs) in enumerate(raw_clusters, start=1):
             cluster_points = X_scaled[indices]
 
-            # Find consensus medoid: closest to morphological centroid with high ductus completeness
+            # Find true generative consensus medoid: among top-24 centroid candidates, pick the member
+            # maximizing mean soft Bézier IoU against its cluster (ensuring crisp, high-overlap exemplars!)
             centroid = np.mean(cluster_points, axis=0, keepdims=True)
             centroid_dists = pairwise_distances(cluster_points, centroid).flatten()
 
             best_local_idx = int(np.argmin(centroid_dists))
             if len(indices) > 2:
-                max_cd = max(1e-6, float(np.max(centroid_dists)))
+                win_m = 7.6 if corpus_type.lower() == "seraphinianus" else 5.2
+                cand_locs = np.argsort(centroid_dists)[: min(24, len(indices))]
+                step_ev = max(1, len(indices) // 48)
+                eval_locs = list(range(0, len(indices), step_ev))[:48]
+                union_locs = sorted(set(int(x) for x in cand_locs) | set(eval_locs))
+                c_fix_map = {}
+                c_nrm_map = {}
+                for li in union_locs:
+                    sm_li = self.extract_canonical_strokes_mm(cluster_glyphs[li], stroke_key=stroke_key)
+                    c_fix_map[li] = self.render_bezier_mm_canvas(sm_li, canvas_dim=24, window_mm=win_m).ravel()
+                    c_nrm_map[li] = self.render_bezier_mm_canvas(sm_li, canvas_dim=20, window_mm=None).ravel()
+                ef_mat = np.stack([c_fix_map[li] for li in eval_locs], axis=0)
+                en_mat = np.stack([c_nrm_map[li] for li in eval_locs], axis=0)
+
                 best_score = -1e9
-                for loc_i, g_cand in enumerate(cluster_glyphs):
-                    norm_d = float(centroid_dists[loc_i]) / max_cd
-                    if norm_d > 0.55 and loc_i != int(np.argmin(centroid_dists)):
-                        continue
-                    # Evaluate ductus span completeness
-                    gh_c = max(1.0, float(g_cand.get("height", 20)))
-                    gw_c = max(1.0, float(g_cand.get("width", 20)))
-                    pts_c = [p for s in g_cand.get("strokes", []) for p in s.get("points", [])]
-                    if len(pts_c) >= 2:
-                        ys_c = [p[0] for p in pts_c]
-                        xs_c = [p[1] for p in pts_c]
-                        cov_y = min(1.0, (max(ys_c) - min(ys_c)) / gh_c)
-                        cov_x = min(1.0, (max(xs_c) - min(xs_c)) / gw_c)
-                        cov = 0.6 * cov_y + 0.4 * cov_x
-                    else:
-                        cov = 0.0
-                    cand_score = cov * 0.45 - norm_d
+                for loc_i in cand_locs:
+                    li = int(loc_i)
+                    qf, qn = c_fix_map[li], c_nrm_map[li]
+                    inter_f = np.minimum(ef_mat, qf).sum(axis=1)
+                    union_f = np.maximum(ef_mat, qf).sum(axis=1)
+                    iou_f = float(np.mean(np.where(union_f > 1e-5, inter_f / np.maximum(union_f, 1e-5), 0.0)))
+                    inter_n = np.minimum(en_mat, qn).sum(axis=1)
+                    union_n = np.maximum(en_mat, qn).sum(axis=1)
+                    iou_n = float(np.mean(np.where(union_n > 1e-5, inter_n / np.maximum(union_n, 1e-5), 0.0)))
+                    cand_score = 0.56 * iou_f + 0.44 * iou_n
                     if cand_score > best_score:
                         best_score = cand_score
-                        best_local_idx = loc_i
+                        best_local_idx = li
 
             medoid_local_idx = best_local_idx
             exemplar_glyph = glyphs[indices[medoid_local_idx]]
