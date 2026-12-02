@@ -100,11 +100,32 @@ The pipeline compiles its entire multi-codex output into a standalone, zero-depe
 
 ---
 
-### 2.3 Causal "Forger" Word-Ductus-First Reconstruction & Full-Page Retro-Writing (`forger_bezier_mm_v6`)
+### 2.3 Clean-Room 3-Stage Progression: Scan → Continuous Bézier Ductus → Closed-Loop Canonical `Gxx` Rewrite
 
-`VoynichDuctus` executes a causal **Word-Ductus-First ("Forger")** pipeline (`ForgerWordDecomposer` + `ForgerGlyphComposer`):
-1. **1-Pass Continuous Grayscale Bézier Pursuit (`ForgerWordEngine`)**: Reconstructs each word envelope $I_{\text{ink}}(y, x) \in [0, 1]$ left-to-right with 40° beveled quill / cursive Bézier trajectories, subtracting rendered ink from the residual $R(y, x)$ so strokes never re-trace over existing ink.
-2. **Two-Tier Gestemes (`Mxx`) $\to$ Glyphs (`Gxx`) & Generative Forger Gate**: Discovers ~12–18 elementary scribal **Gestemes (`M01..Mnn`)**, disentangles superposed benched gallows (`cth -> ch + t`) via Occam's Razor, clusters glyphs via Continuous Bézier Winding + Generative Substitutability Split/Merge Gate (eliminating `0L/1L` duplicate archetypes), and supports **3-Way Full-Page Retro-Writing (`1. Scan` | `2. Forger Free Bézier` | `3. Canonical Gxx Rewrite`)** directly in `grand_glyph_explorer.html`.
+`VoynichDuctus` runs a **3-Stage Causal Word-Ductus-First ("Forger") Pipeline** followed by **Closed-Loop Analysis-by-Synthesis** (`ClosedLoopStage3Refiner`: Level A local `(dx, dy, sx, sy)` registration & conservative reassignment + Level B dictionary-guided 1D Viterbi DP word re-segmentation):
+
+![Codex Seraphinianus 3-Stage Progression](docs/images/09_seraphinianus_stages_1_2_3.png)
+
+*Figure 3A — **Codex Seraphinianus (`p011`)**: Stage 1 (raw scan + folio-agnostic word envelopes) → Stage 2 (continuous cursive Bézier ductus with `2×` low-DPI upscaling, arc-length-proportional sampling & tangent-continuous Eulerian crossings) → Stage 3 (Closed-Loop Canonical `Gxx` Rewrite, whole-word IoU **`29.35% → 43.99%`**, `+14.64 pts`).*
+
+![Voynich Manuscript 3-Stage Progression](docs/images/10_voynich_stages_1_2_3.png)
+
+*Figure 3B — **Voynich Manuscript (`f1r`)**: Stage 1 (Yale HD scan + word envelopes, transparently showing where verso show-through and parchment stains still intrude on line 1) → Stage 2 (40° beveled quill ductus, `0.65 mm` max nib, 1–4 strokes) → Stage 3 (Closed-Loop Canonical `Gxx` Rewrite, whole-word IoU **`44.79% → 57.60%`**, `+12.81 pts`).*
+
+![Emergent Canonical Archetypes — Voynich & Seraphinianus](docs/images/11_canonical_archetypes_dual_codex.png)
+
+*Figure 3C — **Emergent Canonical Archetypes (`G01..G12`) across both codices**: Solid cyan/purple = Quill 40° / Cursive Ribbon ductus; dashed amber = comparative Euler-Bernoulli topological skeleton, with live observed frequencies and physical millimeter dimensions.*
+
+#### Explicit Codex-Specific Processing Differences (Voynich vs. Codex Seraphinianus)
+
+While both manuscripts share the same blind, folio-agnostic unsupervised architecture (zero per-folio conditionals, zero EVA priors), they intentionally use **distinct physical preprocessing and writing-instrument profiles** reflecting their real material differences:
+
+| Processing Stage | Voynich Manuscript (*Beinecke MS 408*, 225 mm) | *Codex Seraphinianus* (1981, 350 mm) |
+| :--- | :--- | :--- |
+| **Scan Pre-Processing** | Native HD (`~14 px/mm`), **no upscaling**; iron-gall blue+green luminance + morphological **Black Top-Hat** (`~1.1 mm`) to strip parchment stains & verso show-through. | Automatic folio-agnostic **90° upright redressment** of sideways plates + word-gap splitting (`≥ 1.15 mm`) + **`2×` bicubic upscaling & unsharp contrast** on low-DPI (`< 9 px/mm`) crops so tight cursive `'e'` eyes open naturally. |
+| **Pen / Nib Physics** | 15th-century **`40°` beveled goose quill** (`0.45 mm` nominal, `0.65 mm` max nib, **1–4 strokes/glyph** with pen lifts). | Modern **round monoline fineliner** (`0.42 mm`, **1 continuous left-to-right cursive ribbon** with tangent-continuous crossing traversal & decoupled supralinear diacritics). |
+| **Glyph Composition** | Reunites split half-letters (`≤ 0.36 mm` touch or `≥ 45%` X-overlap) and disentangles superposed benched gallows (`cth → ch + t`). | Slices continuous word ribbons at baseline valleys (`≥ 1.35 mm` minimum character width). |
+| **Stage 3 Closed-Loop Refinement** | Level A local `(dx, dy, sx, sy)` registration (`+8%` reassignment guard) + Level B 1D Viterbi DP (`+3%` monotonic whole-word IoU gate). | Identical Level A + Level B closed-loop Analysis-by-Synthesis with cursive inter-character ligature rendering. |
 
 ---
 
@@ -303,7 +324,7 @@ In Panel 4 of the Explorer, the number of physical components $N$ extracted insi
 Every execution of `scripts/build_dynamic_grand_explorer.py` dynamically recomputes and injects the exact corpus counts and `BenchmarkSuite` diagnostics from `data/processed/atlas_dataset/` into both `grand_glyph_explorer.html` and the block below (zero hardcoded statistics):
 
 <!-- LIVE_CORPUS_STATS_START -->
-*Auto-synchronized from `data/processed/atlas_dataset/` on `2026-12-02 22:59:57` via `scripts/build_dynamic_grand_explorer.py`:*
+*Auto-synchronized from `data/processed/atlas_dataset/` on `2026-12-02 23:23:21` via `scripts/build_dynamic_grand_explorer.py`:*
 
 | Metric / Database Scope | Voynich Manuscript (Beinecke MS 408 · 225 mm) | Codex Seraphinianus (1981 · 350 mm) |
 | :--- | :--- | :--- |
@@ -328,30 +349,35 @@ Every execution of `scripts/build_dynamic_grand_explorer.py` dynamically recompu
 > 2. **100% Physical Millimeter Calibration**: All paleographic thresholds derive strictly from physical codex heights (`225 mm` for Beinecke MS 408, `350 mm` for *Codex Seraphinianus*, `280 mm` for BnF Gallica) via `MetricScaleCalibration`—zero pixel thresholds.
 > 3. **Zero Translation Claims**: `VoynichDuctus` makes **no translation or decipherment claims**, providing strictly measurable geometric and information-theoretic metrics.
 
-### B. Measured Throughput & Full-Codex Regeneration Estimates
+### B. Principal Quantitative Results (Closed-Loop Stage 3 Benchmark)
 
-Measured directly on the 11-page HD batch (`164.3 s` total on 2 gentle workers for `5,342` isolated glyphs = `30.8 ms/glyph` end-to-end with `GenerativeTypewriterDecomposer` + Biomechanical Millimeter Quill-Bernoulli vectorization):
+Measured on the 11-page HD verification batch (`5` Voynich folios · `6` Seraphinianus plates) via `scripts/measure_stage3_reconstruction.py` and `ClosedLoopStage3Refiner`:
 
-| Execution Scope | Corpus Volume | Measured / Estimated Wall-Clock |
-| :--- | :--- | :---: |
-| **11-Page HD Verification Batch (`5` Voynich + `6` Seraphinianus)** | `1,090` words · `5,342` glyphs | **`2 min 44 s`** (`164.3 s`, 2 gentle workers) |
-| **Full Voynich HD Corpus (`225` Folios)** | `37,601` words (on-demand Yale IIIF) | **~1.0 – 1.4 h** (local 4-worker) / **~20 min** (16-vCPU VM) |
-| **Full Codex Seraphinianus (`371` Pages, `352` with text)** | `63,999` words (local PDF plates) | **~1.8 – 2.3 h** (local 4-worker) / **~30 min** (16-vCPU VM) |
-| **Both Complete Codices (`596` Pages, `101,600` Words)** | Full end-to-end regeneration + DINOv2 catalogues | **~2.8 – 3.7 h** (local 4-worker) / **~50 min** (16-vCPU VM) |
+| Corpus | Emergent Alphabet | Level A Glyph IoU (Before → After) | Level B Viterbi Accepted | Whole-Word Stage 3 IoU (Before → After) | Whole-Word Recall / Precision |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Voynich (`f1r` / 5 folios)** | **52** archetypes (`3,733` glyphs) | `45.01%` → **`59.52%`** (`+14.51 pts`) | `47 / 574` words (`+6.63%` mean gain) | `44.79%` → **`57.60%`** (**`+12.81 pts`**) | `74.83%` / `71.30%` |
+| **Codex Seraphinianus (`p011` / 6 pages)** | **45** archetypes (`10,461` glyphs) | `37.32%` → **`55.04%`** (`+17.72 pts`) | `3 / 1,048` words (`+3.97%` mean gain) | `29.35%` → **`43.99%`** (**`+14.64 pts`**) | `64.87%` / `58.32%` |
 
-### C. Scientific & Engineering Roadmap
+### C. Honest Scientific Self-Critique (What Worked, What Failed & Future Directions)
 
-#### Completed Milestones (`humanist_quill_mm_v4`)
-- [x] **100% Physical Millimeter Calibration (`MetricScaleCalibration`)**: DPI-invariant thresholds across Voynich (`225 mm`), *Codex Seraphinianus* (`350 mm`), and BnF Gallica (`280 mm`).
-- [x] **Unified Generative Typewriter + Closed-Loop Ductus Word Re-Segmentation**: Loop-stratified `24×24` sprite induction + Viterbi MDL decoding coupled with `refine_glyph_slices_with_ductus` (automatic re-cutting of wide 4-stroke-saturated compounds).
-- [x] **Historical Humanist Cursive & Strict Left-to-Right Ribbon Physics**: Counter-clockwise (`CCW`) loops, unbroken upward-left `[n]` finials, straight-stem 2-phase gallows, and 4-point Cubic Bézier fitting on Voynich; strict `x_start <= x_end` progression + detached diacritics on *Codex Seraphinianus*.
-- [x] **Closed-Loop Paleographic Judge & Five-Scribe Forensics**: Multi-scribe benchmark & `--autotune` self-calibration (`scripts/autotune_ductus_loop.py`), Layfield-Davis (2026) Singulion ordering, and Lisa Fagin Davis (2022) 5-Scribe registry + forensic `[n]`/`[k]`/`[f]`/`bridge-gallows` profiler.
+As an open-source experimental laboratory, `VoynichDuctus` prioritizes **scientific honesty over cherry-picked metrics**. Below is a candid assessment of what genuinely succeeded, where the current pipeline still falls short, and what architectural changes are required next:
 
-#### Next Horizons
-- [ ] **1. Full-Page Generative Retro-Transcription Overlay**: Reconstruct complete manuscript folios in-place by rendering every word's induced canonical medoids (`G01..G_K`) at their exact physical millimeter coordinates `(x_mm, y_mm, w_mm, h_mm)` for side-by-side full-page generative residual inspection against the raw scan.
-- [ ] **2. Unsupervised Five-Scribe Hand Clustering & Intra-Folio Shift Detection**: Run unsupervised clustering over `extract_davis_scribal_forensics` vectors per folio/paragraph to independently test Davis's 5-hand boundaries and automatically pinpoint intra-page hand transitions (such as `f115r` line 12).
-- [ ] **3. Differentiable Joint Bézier-Sprite End-to-End Refinement**: Jointly optimize Cubic Bézier control points $(P_0..P_3, p(s))$ and canonical archetype sprites via differentiable rasterization across all 596 pages.
-- [ ] **4. Cross-Codex Undeciphered Script Expansion**: Apply the zero-label pipeline to external historical ciphers and undeciphered corpora (*Copiale Cipher*, *Rohonc Codex*, *Borgia/Vat. Lat.* humanist ciphers) as out-of-distribution paleographic controls.
+#### What Worked Well
+1. **Codex Seraphinianus Stage 2 & Stage 3**: Removing the arbitrary 140-point cap in favor of arc-length-proportional sampling, replacing arbitrary Eulerian turns with tangent-continuous Hierholzer crossing traversal, and applying `2×` bicubic upscaling on low-DPI (`< 9 px/mm`) crops made Stage 2 cursive ductus virtually faithful to Serafini's hand (including complex figure-8 `L+Z` loops). Adding Closed-Loop Level A + Level B lifted whole-word Stage 3 IoU by **+50% relative (`29.35% → 43.99%`)**, yielding visually recognizable canonical text.
+2. **100% Folio-Agnostic Automation & Physical-mm Calibration**: Automatic 90° upright orientation redressment (e.g., sideways landscape scans like `serafini_p012`), millimeter-calibrated thresholds (`MetricScaleCalibration`), and zero per-folio special cases make the pipeline genuinely script-agnostic.
+3. **Clean-Room Discipline & Anti-Circularity**: Rewriting the core pipeline to eliminate contradictory post-passes and blurry `24×24` EM stamp overwrites cut ~74% of dead/redundant code while keeping 100% of clustering and ductus extraction blind to EVA/Currier/v101 labels.
+
+#### What Did Not Work (Honest Limitations)
+1. **Voynich Stage 3 Still Falls Short of Human-Grade Paleography**: Despite a `+12.81 pt` IoU gain (`44.79% → 57.60%`) from closed-loop registration, Voynich Stage 3 retro-writing remains visibly noisy compared to a skilled human transcription. The root cause is upstream: **parchment stains, iron-gall fading, and heavy verso show-through** still leak into Stage 1 word envelopes on degraded lines (visible in Figure 3B, line 1), generating spurious micro-strokes that fragment words.
+2. **Voynich Over-Segmentation & EVA `'o'` Majority Bias**: On `f1r`, the pipeline extracts `~6.95` glyphs/word (and `~2.1×` on the first 30 words including noisy header/margin boxes) versus `~5.0–5.5` EVA characters/word. Because reference EVA alignment is positional and lacks a 1-to-1 uniqueness constraint, frequent characters like `'o'` win majority vote across split or impure clusters.
+3. **Plugged Low-DPI Loops Flatten to Bars (e.g., Seraphinianus `G24`)**: When tiny `~1.0 mm` double-`'e'` loops (`6–7 px` tall at `6.3 px/mm`) have zero interior white pixels in the raw scan, any medial-axis skeletonizer mathematically reduces the filled ink blob to a flat horizontal bar with tiny pruned spurs—causing `G24` to group plugged `'ee'` pairs together with genuinely flat strokes.
+4. **Open-Loop Dictionary Induction Precedes Level B Viterbi**: Because our Viterbi DP (Level B) currently runs *after* open-loop clustering with fixed templates rather than jointly updating templates by gradient descent, it improves `47` Voynich words and `3` Seraphinianus words rather than re-discovering a cleaner minimal alphabet from scratch.
+
+#### Concrete Paths for Future Improvement
+- [ ] **1. End-to-End Differentiable Template Learning (*The Learnable Typewriter* / DTI-Sprites)**: Replace open-loop Ward clustering + post-hoc Viterbi with joint gradient-based optimization of canonical glyph sprites, affine warps, and word-level sequence decoding directly on raw grayscale word images (no binarization or skeletonization bottleneck).
+- [ ] **2. Recto/Verso Show-Through Subtraction & Multispectral Ink Separation**: Register each folio's verso scan (flipped horizontally) against its recto to mathematically subtract bleed-through ink before Stage 1 word envelope extraction on Voynich.
+- [ ] **3. External Contour & Curvature Loop Recovery**: Detect plugged cursive loops (`G24`) from outer ink-silhouette convexity defects and local width modulation rather than relying solely on interior white holes in the medial axis.
+- [ ] **4. Optimal-Transport / 1-to-1 Hungarian Alignment for Reference Diagnostics**: Replace greedy per-cluster majority voting with sequence-level edit-distance / Hungarian matching when cross-checking emergent `Gxx` alphabets against external EVA/Voynichese corpora.
 
 ---
 

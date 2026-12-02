@@ -1464,6 +1464,14 @@ def generate_explorer_html(
                             All geometric thresholds scale dynamically from real scan pixel dimensions calibrated against physical codex height (<code>Voynich = 225 mm</code>, <code>Seraphinianus = 350 mm</code>, <code>BnF Gallica = 280 mm</code>). Every ink speck, nib width, inter-word gap, and glyph height band is computed in millimeters / tenths of a millimeter (<code>dmm</code>).
                         </div>
 
+                        <div style="background:#0c1222; border-left:4px solid #38bdf8; border-radius:4px; padding:10px 14px; margin-bottom:12px; font-size:0.79rem; line-height:1.55;">
+                            <strong style="color:#38bdf8;">Explicit Codex-Specific Processing Differences (Voynich vs. Codex Seraphinianus):</strong><br>
+                            While both codices share the same blind unsupervised pipeline architecture (zero hardcoded folio rules, zero EVA priors), <strong>Voynich</strong> and <strong>Seraphinianus</strong> intentionally use distinct physical preprocessing and pen-mechanics profiles matching their real material differences:
+                            <strong>(1) Image Pre-Processing</strong> — Voynich runs iron-gall blue+green luminance + morphological <code>Black Top-Hat</code> (~<code>1.1 mm</code>) on native HD (~<code>14 px/mm</code>) parchment scans to reject stains &amp; verso show-through (no upscaling); Seraphinianus runs automatic 90° upright redressment on sideways plates, word-gap splitting (<code>&ge; 1.15 mm</code>), and <code>2&times;</code> bicubic upscaling + unsharp contrast on lower-DPI (&lt; <code>9 px/mm</code>) crops so tiny cursive <code>'e'</code> loops open cleanly.
+                            <strong>(2) Writing Instrument &amp; Nib Size</strong> — Voynich models a 15th-century <code>40°</code> beveled goose quill (<code>0.45 mm</code> nominal, <code>0.65 mm</code> max nib, <strong>1–4 strokes</strong> per glyph with pen lifts); Seraphinianus models a modern round monoline fineliner (<code>0.42 mm</code>, <strong>1 continuous left-to-right cursive ribbon</strong> with tangent-continuous crossing traversal and decoupled supralinear diacritics).
+                            <strong>(3) Glyph Composition</strong> — Voynich reunites split half-letters (<code>&le; 0.36 mm</code> touch or X-overlap) and disentangles superposed benched gallows (<code>cth &rarr; ch + t</code>); Seraphinianus slices continuous word ribbons at baseline valleys (<code>&ge; 1.35 mm</code> min char width).
+                        </div>
+
                         <table class="methodology-table" style="margin-bottom:16px;">
                             <thead>
                                 <tr>

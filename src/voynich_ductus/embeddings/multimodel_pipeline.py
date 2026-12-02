@@ -179,7 +179,13 @@ def _extract_euler_bernoulli_ductus(
                     cx = gaussian_filter1d(cx, sigma=sig_pts, mode="nearest")
                     cy[0], cx[0], cy[-1], cx[-1] = sy0, sx0, sy1, sx1
                 sm_pts = [(float(cy[i]), float(cx[i]), ws[i]) for i in range(len(pts))]
-                simp = CalligraphicVectorizer._rdp_simplify_with_width(sm_pts, epsilon=rdp_eps)
+                poly_in = np.array([[p[1], p[0]] for p in sm_pts], dtype=np.float32).reshape(-1, 1, 2)
+                approx = cv2.approxPolyDP(poly_in, epsilon=float(rdp_eps), closed=False)
+                if approx is not None and len(approx) >= 2:
+                    med_w = float(np.median(ws)) if ws else (0.22 * px_per_mm)
+                    simp = [(float(pt[0][1]), float(pt[0][0]), med_w) for pt in approx]
+                else:
+                    simp = sm_pts
                 s["points"] = [(round(p[0], 2), round(p[1], 2), round(p[2], 2)) for p in simp]
                 s["start"] = (s["points"][0][0], s["points"][0][1])
                 s["end"] = (s["points"][-1][0], s["points"][-1][1])
