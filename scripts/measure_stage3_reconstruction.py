@@ -134,8 +134,8 @@ def evaluate_page_stage3(
 
         for g in w_glyphs_sorted:
             gb = g.get("bbox", [0, 0, 0, 0])
-            gcy = 0.5 * (gb[0] + gb[2]) - cy0
-            gcx = 0.5 * (gb[1] + gb[3]) - cx0
+            gcy = 0.5 * (gb[0] + gb[2]) - cy0 + float(g.get("stage3_dy_px", 0.0))
+            gcx = 0.5 * (gb[1] + gb[3]) - cx0 + float(g.get("stage3_dx_px", 0.0))
             tid = g.get("canonical_type")
             arch = arch_map.get(tid)
             c_stk = arch.get("canonical_strokes_mm", []) if arch else []
@@ -152,8 +152,8 @@ def evaluate_page_stage3(
                 inst_w_mm = max(0.6, (gb[3] - gb[1]) / px_per_mm)
                 arch_h_mm = max(0.6, float(arch.get("mean_height_mm", 2.0)))
                 arch_w_mm = max(0.6, float(arch.get("mean_width_mm", 1.8)))
-                sy = float(np.clip(inst_h_mm / arch_h_mm, 0.62, 1.50))
-                sx = float(np.clip(inst_w_mm / arch_w_mm, 0.62, 1.50))
+                sy = float(g["stage3_sy"]) if isinstance(g.get("stage3_sy"), (int, float)) else float(np.clip(inst_h_mm / arch_h_mm, 0.62, 1.50))
+                sx = float(g["stage3_sx"]) if isinstance(g.get("stage3_sx"), (int, float)) else float(np.clip(inst_w_mm / arch_w_mm, 0.62, 1.50))
                 scale_y_px = px_per_mm * sy
                 scale_x_px = px_per_mm * sx
 

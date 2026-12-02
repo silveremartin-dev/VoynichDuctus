@@ -22,6 +22,7 @@ import cv2
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
+from voynich_ductus.clustering.closed_loop_refiner import ClosedLoopStage3Refiner
 from voynich_ductus.clustering.glyph_catalogue import GlyphCatalogue
 from voynich_ductus.embeddings.multimodel_pipeline import (
     CURRENT_DUCTUS_ENGINE_VERSION,
@@ -305,6 +306,17 @@ def process_manuscript_workbench(
     cat_builder = GlyphCatalogue(target_alphabet_size=None)
     dual_cat = cat_builder.build_dual_catalogues(
         all_glyphs, corpus_type=manuscript_type, scale_calib=scale_calib
+    )
+    print(f"[{manuscript_type.upper()}] Running Stage 5 Closed-Loop Analysis-by-Synthesis (Level A registration + Level B Viterbi DP)...")
+    cl_stats = ClosedLoopStage3Refiner().refine_corpus(
+        page_items, dual_cat, manuscript_type=manuscript_type
+    )
+    print(
+        f"[{manuscript_type.upper()}] Closed-Loop stats: "
+        f"Level A IoU {cl_stats['level_a_mean_iou_before']:.1f}% -> {cl_stats['level_a_mean_iou_after']:.1f}% "
+        f"(reassigned={cl_stats['level_a_reassigned']}/{cl_stats['level_a_glyphs']}) | "
+        f"Level B Viterbi accepted={cl_stats['level_b_words_accepted']}/{cl_stats['level_b_words_tested']} "
+        f"(mean gain=+{cl_stats['level_b_mean_iou_gain_pct']:.1f}%)"
     )
     dual_cat["indexed_pages_count"] = len(page_items)
     dual_cat["ductus_engine_version"] = CURRENT_DUCTUS_ENGINE_VERSION

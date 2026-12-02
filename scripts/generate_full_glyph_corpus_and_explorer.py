@@ -1434,10 +1434,10 @@ def generate_explorer_html(
                                     <td>Single clean C² smoothing pass alongside comparative <strong>Euler-Bernoulli</strong> skeleton, zero contradictory post-passes.</td>
                                 </tr>
                                 <tr>
-                                    <td><strong style="color:#c084fc;">3. Glyph Composition &amp; Consensus Canonical Alphabet</strong></td>
-                                    <td><code>ForgerGlyphComposer</code> &amp; <code>GlyphCatalogue</code></td>
-                                    <td>Reunites split half-letters (<code>&le; 0.36 mm</code> or X-overlap), disentangles benched gallows (<code>cth &rarr; ch + t</code>), and induces emergent archetypes (<code>G01..Gnn</code>) via dimension-balanced DINOv2 + crisp <code>40&times;40</code> Bézier Ward-Fisher clustering with <code>48&times;48</code> consensus medoids.</td>
-                                    <td>Conservative duplicate-only merge (<code>IoU &ge; 0.78</code>), zero destructive EM overwrite, 100%-coverage Canonical Gxx folio retro-writing.</td>
+                                    <td><strong style="color:#c084fc;">3. Glyph Composition, Canonical Alphabet &amp; Closed-Loop Refinement</strong></td>
+                                    <td><code>ForgerGlyphComposer</code>, <code>GlyphCatalogue</code> &amp; <code>ClosedLoopStage3Refiner</code></td>
+                                    <td>Reunites split half-letters (<code>&le; 0.36 mm</code> or X-overlap), induces emergent archetypes (<code>G01..Gnn</code>) via DINOv2 + crisp <code>40&times;40</code> Bézier Ward-Fisher clustering with <code>48&times;48</code> consensus medoids, then runs <strong>Closed-Loop Analysis-by-Synthesis</strong>: <em>Level A</em> local <code>(dx, dy, sx, sy)</code> registration &amp; conservative reassignment (<code>+8%</code> IoU guard) + <em>Level B</em> dictionary-guided 1D Viterbi DP word re-segmentation (<code>+3%</code> monotonic word-IoU gate).</td>
+                                    <td>Strict monotonic IoU guarantee (zero regressions), 100% lossless Stage 2 stroke preservation, 100%-coverage Canonical Gxx folio retro-writing.</td>
                                 </tr>
                             </tbody>
                         </table>
@@ -2719,16 +2719,18 @@ def generate_explorer_html(
                             const arch = archCur;
                             const cStrokes = (arch && Array.isArray(arch.canonical_strokes_mm) && arch.canonical_strokes_mm.length > 0) ? arch.canonical_strokes_mm : null;
                             if (cStrokes) {{
-                                const gcy = 0.5 * (gy0 + gy1) * scaleY;
-                                const gcx = 0.5 * (gx0 + gx1) * scaleX;
+                                const dyOff = (typeof g.stage3_dy_px === 'number') ? g.stage3_dy_px : 0.0;
+                                const dxOff = (typeof g.stage3_dx_px === 'number') ? g.stage3_dx_px : 0.0;
+                                const gcy = (0.5 * (gy0 + gy1) + dyOff) * scaleY;
+                                const gcx = (0.5 * (gx0 + gx1) + dxOff) * scaleX;
                                 const instHmm = Math.max(0.6, ((gy1 - gy0) * scaleY) / pxPerMm);
                                 const instWmm = Math.max(0.6, ((gx1 - gx0) * scaleX) / pxPerMm);
                                 const archHmm = Math.max(0.6, arch.mean_height_mm || 2.0);
                                 const archWmm = Math.max(0.6, arch.mean_width_mm || 1.8);
-                                const sy = Math.min(1.50, Math.max(0.62, instHmm / archHmm));
-                                const sx = Math.min(1.50, Math.max(0.62, instWmm / archWmm));
+                                const sy = (typeof g.stage3_sy === 'number') ? g.stage3_sy : Math.min(1.50, Math.max(0.62, instHmm / archHmm));
+                                const sx = (typeof g.stage3_sx === 'number') ? g.stage3_sx : Math.min(1.50, Math.max(0.62, instWmm / archWmm));
                                 cStrokes.forEach(stMm => {{
-                                    // Preserve authentic bbox-centered vertical/horizontal alignment + fixed physical nib width in mm
+                                    // Closed-loop registered vertical/horizontal alignment + fixed physical nib width in mm
                                     const ptsPx = stMm.map(p => [gcy + p[0] * pxPerMm * sy, gcx + p[1] * pxPerMm * sx, Math.max(1.2, p[2] * pxPerMm)]);
                                     if (ptsPx.length > 0) {{
                                         if (!curFirstPt) curFirstPt = ptsPx[0];
@@ -3995,10 +3997,14 @@ def generate_explorer_html(
                         const arch = archMap[g.canonical_type];
                         const cSt = (arch && Array.isArray(arch.canonical_strokes_mm) && arch.canonical_strokes_mm.length > 0) ? arch.canonical_strokes_mm : null;
                         if (cSt) {{
-                            const gcy = 0.5 * (gy0 + gy1) - oy;
-                            const gcx = 0.5 * (gx0 + gx1) - ox;
+                            const dyOff = (typeof g.stage3_dy_px === 'number') ? g.stage3_dy_px : 0.0;
+                            const dxOff = (typeof g.stage3_dx_px === 'number') ? g.stage3_dx_px : 0.0;
+                            const gcy = 0.5 * (gy0 + gy1) - oy + dyOff;
+                            const gcx = 0.5 * (gx0 + gx1) - ox + dxOff;
+                            const sy = (typeof g.stage3_sy === 'number') ? g.stage3_sy : 1.0;
+                            const sx = (typeof g.stage3_sx === 'number') ? g.stage3_sx : 1.0;
                             cSt.forEach(stMm => {{
-                                const ptsPx = stMm.map(p => [gcy + p[0] * pxPerMm, gcx + p[1] * pxPerMm, Math.max(1.2, p[2] * pxPerMm)]);
+                                const ptsPx = stMm.map(p => [gcy + p[0] * pxPerMm * sy, gcx + p[1] * pxPerMm * sx, Math.max(1.2, p[2] * pxPerMm)]);
                                 if (ptsPx.length > 0) {{
                                     if (!curFirstPt) curFirstPt = ptsPx[0];
                                     curLastPt = ptsPx[ptsPx.length - 1];
