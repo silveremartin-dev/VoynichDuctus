@@ -274,8 +274,24 @@ class ForgerWordEngine:
 
         # --- SERAPHINIANUS: Continuous Cursive Ribbons + Detached Diacritics/Dots ---
         if self.is_serafini:
-            lbl_s, num_s = label(support_mask, structure=np.ones((3, 3), dtype=bool))
-            min_px = max(3, int(round(scale_calib.area_mm2_to_px2(0.055))))
+            # 2x bicubic upscaling + gentle unsharp contrast on lower-DPI scans (< 9 px/mm)
+            # so tiny <1px cursive 'e' eyes open cleanly to ~2px before binarization & skeletonization!
+            up_scale = 2.0 if ppm < 9.0 else 1.0
+            if up_scale > 1.0:
+                crop_up = cv2.resize(word_crop_rgb, (0, 0), fx=up_scale, fy=up_scale, interpolation=cv2.INTER_CUBIC)
+                blur_up = cv2.GaussianBlur(crop_up, (0, 0), 1.1)
+                crop_up = np.clip(1.35 * crop_up.astype(np.float32) - 0.35 * blur_up.astype(np.float32), 0, 255).astype(np.uint8)
+                cal_up = MetricScaleCalibration(manuscript_type="seraphinianus", custom_px_per_mm=ppm * up_scale)
+                ink_u, sup_u, holes_u = self.compute_word_ink_field(crop_up, scale_calib=cal_up)
+                H_u, W_u = sup_u.shape[:2]
+                ppm_u = ppm * up_scale
+                mm_per_px_u = 1.0 / max(1e-4, ppm_u)
+            else:
+                cal_up, sup_u, holes_u = scale_calib, support_mask, holes_mask
+                H_u, W_u, ppm_u, mm_per_px_u = H, W, ppm, mm_per_px
+
+            lbl_s, num_s = label(sup_u, structure=np.ones((3, 3), dtype=bool))
+            min_px = max(3, int(round(cal_up.area_mm2_to_px2(0.055))))
             comps = []
             for cid in range(1, num_s + 1):
                 cm = (lbl_s == cid)
@@ -290,8 +306,8 @@ class ForgerWordEngine:
             max_area = max(c[0] for c in comps)
             bodies, diacs = [], []
             for area, cy, _x0, y0, y1, x0, x1, cm in comps:
-                h_mm, w_mm = (y1 - y0) * mm_per_px, (x1 - x0) * mm_per_px
-                is_small_diac = (area < 0.25 * max_area) and (max(h_mm, w_mm) <= 2.35) and (cy < 0.45 * H or max(h_mm, w_mm) <= 1.85)
+                h_mm, w_mm = (y1 - y0) * mm_per_px_u, (x1 - x0) * mm_per_px_u
+                is_small_diac = (area < 0.25 * max_area) and (max(h_mm, w_mm) <= 2.35) and (cy < 0.45 * H_u or max(h_mm, w_mm) <= 1.85)
                 if is_small_diac:
                     diacs.append((x0, y0, y1, x1, cm))
                 else:
@@ -303,25 +319,26 @@ class ForgerWordEngine:
             diacs.sort(key=lambda t: t[0])
             word_strokes: List[Dict[str, Any]] = []
             all_gestemes: List[Dict[str, Any]] = []
+            inv_s = 1.0 / up_scale
 
             for b_idx, (bx0, by0, by1, bx1, bm) in enumerate(bodies):
                 sub_bm = bm[by0:by1, bx0:bx1]
-                bh_mm, bw_mm = (by1 - by0) * mm_per_px, (bx1 - bx0) * mm_per_px
+                bh_mm, bw_mm = (by1 - by0) * mm_per_px_u, (bx1 - bx0) * mm_per_px_u
                 b_fill = float(np.sum(sub_bm)) / max(1.0, float((by1 - by0) * (bx1 - bx0)))
                 b_aspect = min(bh_mm, bw_mm) / max(1e-4, max(bh_mm, bw_mm))
-                if (not np.any(holes_mask[by0:by1, bx0:bx1])) and max(bh_mm, bw_mm) <= 1.95 and b_aspect >= 0.55 and b_fill >= 0.58:
+                if (not np.any(holes_u[by0:by1, bx0:bx1])) and max(bh_mm, bw_mm) <= 1.95 and b_aspect >= 0.55 and b_fill >= 0.58:
                     ys_b, xs_b = np.where(bm)
-                    r_dot = max(1.4, min(0.62 * ppm, 1.12 * math.sqrt(float(len(xs_b)) / math.pi)))
-                    w_pts = [(round(float(np.mean(ys_b)), 2), round(float(np.mean(xs_b)), 2), round(r_dot, 2))]
+                    r_dot = max(1.4, min(0.62 * ppm, 1.12 * math.sqrt(float(len(xs_b)) / math.pi) * inv_s))
+                    w_pts = [(round(float(np.mean(ys_b)) * inv_s, 2), round(float(np.mean(xs_b)) * inv_s, 2), round(r_dot, 2))]
                     ws = self._build_word_stroke(w_pts, len(word_strokes), b_idx, ppm, is_impact=True, is_diacritic=True)
                     word_strokes.append(ws)
                     all_gestemes.append({"points": w_pts, "is_diacritic": True, "body_group_id": b_idx, "px_per_mm": ppm})
                     continue
 
-                sts = self.cal_tracker.extract_calligraphic_ductus(sub_bm, single_stroke_mode=True, max_strokes=2, scale_calib=scale_calib)
+                sts = self.cal_tracker.extract_calligraphic_ductus(sub_bm, single_stroke_mode=True, max_strokes=2, scale_calib=cal_up)
                 body_ws = []
                 for s in sts:
-                    w_pts = [(round(p[0] + by0, 2), round(p[1] + bx0, 2), p[2]) for p in s.get("points", [])]
+                    w_pts = [(round((p[0] + by0) * inv_s, 2), round((p[1] + bx0) * inv_s, 2), round(p[2] * inv_s, 2)) for p in s.get("points", [])]
                     if not w_pts:
                         continue
                     ws = self._build_word_stroke(w_pts, len(word_strokes), b_idx, ppm, is_impact=bool(s.get("is_impact")), is_diacritic=False)
@@ -333,20 +350,20 @@ class ForgerWordEngine:
 
             for d_idx, (dx0, dy0, dy1, dx1, dm) in enumerate(diacs):
                 sub_dm = dm[dy0:dy1, dx0:dx1]
-                dh_mm, dw_mm = (dy1 - dy0) * mm_per_px, (dx1 - dx0) * mm_per_px
+                dh_mm, dw_mm = (dy1 - dy0) * mm_per_px_u, (dx1 - dx0) * mm_per_px_u
                 d_fill = float(np.sum(sub_dm)) / max(1.0, float((dy1 - dy0) * (dx1 - dx0)))
                 d_aspect = min(dh_mm, dw_mm) / max(1e-4, max(dh_mm, dw_mm))
                 if max(dh_mm, dw_mm) <= 1.95 and d_aspect >= 0.54 and d_fill >= 0.55:
                     ys_d, xs_d = np.where(dm)
-                    w_d = max(1.4, min(0.62 * ppm, 1.12 * math.sqrt(float(len(xs_d)) / math.pi)))
-                    w_pts = [(round(float(np.mean(ys_d)), 2), round(float(np.mean(xs_d)), 2), round(w_d, 2))]
+                    w_d = max(1.4, min(0.62 * ppm, 1.12 * math.sqrt(float(len(xs_d)) / math.pi) * inv_s))
+                    w_pts = [(round(float(np.mean(ys_d)) * inv_s, 2), round(float(np.mean(xs_d)) * inv_s, 2), round(w_d, 2))]
                     ws = self._build_word_stroke(w_pts, len(word_strokes), len(bodies) + d_idx, ppm, is_impact=True, is_diacritic=True)
                     word_strokes.append(ws)
                     all_gestemes.append({"points": w_pts, "is_diacritic": True, "body_group_id": len(bodies) + d_idx, "px_per_mm": ppm})
                 else:
-                    sts = self.cal_tracker.extract_calligraphic_ductus(sub_dm, single_stroke_mode=True, max_strokes=1, scale_calib=scale_calib)
+                    sts = self.cal_tracker.extract_calligraphic_ductus(sub_dm, single_stroke_mode=True, max_strokes=1, scale_calib=cal_up)
                     for s in sts:
-                        w_pts = [(round(p[0] + dy0, 2), round(p[1] + dx0, 2), p[2]) for p in s.get("points", [])]
+                        w_pts = [(round((p[0] + dy0) * inv_s, 2), round((p[1] + dx0) * inv_s, 2), round(p[2] * inv_s, 2)) for p in s.get("points", [])]
                         if not w_pts:
                             continue
                         ws = self._build_word_stroke(w_pts, len(word_strokes), len(bodies) + d_idx, ppm, is_impact=len(w_pts) == 1, is_diacritic=True)

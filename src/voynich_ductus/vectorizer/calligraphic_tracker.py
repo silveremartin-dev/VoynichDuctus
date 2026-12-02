@@ -208,8 +208,9 @@ class CalligraphicVectorizer:
         if tot_px < 0.5:
             return self._parameterize_stroke([tuple(arr[0])], dist_map, ppm, is_serafini, is_macro)
 
-        step_px = max(1.2, (0.18 if is_serafini else target_step_mm) * ppm)
-        n_out = max(3, min(140 if is_serafini else 28, int(round(tot_px / step_px)) + 1))
+        step_px = max(1.0, (0.18 if is_serafini else target_step_mm) * ppm)
+        # Strictly proportional to physical arc length in mm (no artificial 140pt truncation on long cursive words!)
+        n_out = max(3, min(900 if is_serafini else 36, int(round(tot_px / step_px)) + 1))
         t_grid = np.linspace(0.0, tot_px, n_out)
         ys = np.interp(t_grid, cum, arr[:, 0])
         xs = np.interp(t_grid, cum, arr[:, 1])
@@ -657,15 +658,63 @@ class CalligraphicVectorizer:
             nodes_sorted = sorted(MG.nodes(), key=key_fn)
             start_node = nodes_sorted[0]
 
-        # Extract Eulerian trail (Hierholzer) preserving exact edge polylines
-        tour_pts: List[Tuple[float, float]] = []
-        for u, v, key in nx.eulerian_path(MG, source=start_node, keys=True):
-            pts_e = list(MG.edges[u, v, key]["pts"])
+        # Tangent-continuous Hierholzer Eulerian trail: at every crossing (deg >= 4), prefer
+        # continuing straight through (max cosine with incoming tangent) instead of arbitrary 90° turns!
+        adj: Dict[int, List[Tuple[int, int, List[Tuple[float, float]]]]] = {n: [] for n in MG.nodes()}
+        used_edges = set()
+        for idx_e, (u, v, key, data) in enumerate(MG.edges(keys=True, data=True)):
+            pts_e = list(data["pts"])
+            adj[u].append((idx_e, v, pts_e))
             if u != v:
-                d_fwd = math.hypot(pts_e[0][0] - hub_centers[u][0], pts_e[0][1] - hub_centers[u][1])
-                d_rev = math.hypot(pts_e[-1][0] - hub_centers[u][0], pts_e[-1][1] - hub_centers[u][1])
-                if d_rev < d_fwd:
-                    pts_e.reverse()
+                adj[v].append((idx_e, u, list(reversed(pts_e))))
+
+        def _dir_vec(pts_list: List[Tuple[float, float]], from_start: bool) -> Tuple[float, float]:
+            if len(pts_list) < 2:
+                return (0.0, 1.0)
+            k = min(4, len(pts_list) - 1)
+            if from_start:
+                dy, dx = pts_list[k][0] - pts_list[0][0], pts_list[k][1] - pts_list[0][1]
+            else:
+                dy, dx = pts_list[-1][0] - pts_list[-1 - k][0], pts_list[-1][1] - pts_list[-1 - k][1]
+            n = math.hypot(dy, dx)
+            return (dy / n, dx / n) if n > 1e-4 else (0.0, 1.0)
+
+        def _orient_from_node(pts_list: List[Tuple[float, float]], node_id: int) -> List[Tuple[float, float]]:
+            hy, hx = hub_centers[node_id]
+            d0 = math.hypot(pts_list[0][0] - hy, pts_list[0][1] - hx)
+            d1 = math.hypot(pts_list[-1][0] - hy, pts_list[-1][1] - hx)
+            return pts_list if d0 <= d1 else list(reversed(pts_list))
+
+        stack: List[Tuple[int, Optional[List[Tuple[float, float]]], Optional[Tuple[float, float]]]] = [(start_node, None, None)]
+        circuit: List[List[Tuple[float, float]]] = []
+        while stack:
+            curr_n, _in_pts, in_dir = stack[-1]
+            cands = [e for e in adj[curr_n] if e[0] not in used_edges]
+            if cands:
+                if in_dir is not None and len(cands) > 1:
+                    best_e = max(
+                        cands,
+                        key=lambda e: (
+                            (in_dir[0] * _dir_vec(_orient_from_node(e[2], curr_n), True)[0]
+                             + in_dir[1] * _dir_vec(_orient_from_node(e[2], curr_n), True)[1])
+                            + (0.15 if e[1] == curr_n else 0.0)
+                        ),
+                    )
+                else:
+                    best_e = cands[0]
+                eid, nxt_n, raw_p = best_e
+                used_edges.add(eid)
+                oriented_p = _orient_from_node(raw_p, curr_n)
+                out_dir = _dir_vec(oriented_p, False)
+                stack.append((nxt_n, oriented_p, out_dir))
+            else:
+                _, seg_p, _ = stack.pop()
+                if seg_p is not None:
+                    circuit.append(seg_p)
+
+        circuit.reverse()
+        tour_pts: List[Tuple[float, float]] = []
+        for pts_e in circuit:
             if tour_pts and math.hypot(tour_pts[-1][0] - pts_e[0][0], tour_pts[-1][1] - pts_e[0][1]) < 1.5:
                 tour_pts.extend(pts_e[1:])
             else:

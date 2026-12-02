@@ -379,10 +379,16 @@ class ForgerGlyphComposer:
                         continue
                     if infos[i]["is_closed_bowl"] and infos[j]["is_closed_bowl"]:
                         continue
-                    if cls._stroke_clearance_mm(strokes[i], strokes[j], mm_per_px) <= 0.22:
+                    clr = cls._stroke_clearance_mm(strokes[i], strokes[j], mm_per_px)
+                    # Also reunite vertically-stacked / X-overlapping half-letters (e.g. split 'o'/'8'/'d' across dry ink!)
+                    ov_x = min(infos[i]["x1"], infos[j]["x1"]) - max(infos[i]["x0"], infos[j]["x0"])
+                    min_w = max(1.0, min(infos[i]["x1"] - infos[i]["x0"], infos[j]["x1"] - infos[j]["x0"]))
+                    v_gap_mm = max(infos[i]["y0"] - infos[j]["y1"], infos[j]["y0"] - infos[i]["y1"], 0.0) * mm_per_px
+                    same_letter_x = (ov_x / min_w) >= 0.45 and v_gap_mm <= 0.55
+                    if clr <= 0.36 or same_letter_x:
                         mem_ij = [k for k in rem if _f(k) in (ri, rj)]
                         w_u = (max(infos[k]["x1"] for k in mem_ij) - min(infos[k]["x0"] for k in mem_ij)) * mm_per_px
-                        if len(mem_ij) <= 4 and w_u <= 3.30:
+                        if len(mem_ij) <= 4 and w_u <= 3.10:
                             parent[rj] = ri
 
             buckets: Dict[int, List[int]] = {}

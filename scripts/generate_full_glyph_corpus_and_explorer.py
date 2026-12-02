@@ -1422,34 +1422,34 @@ def generate_explorer_html(
                             </thead>
                             <tbody>
                                 <tr>
-                                    <td><strong style="color:#38bdf8;">1. Continuous Grayscale Bézier Pursuit</strong></td>
-                                    <td><code>ForgerWordEngine.reconstruct_word_strokes</code></td>
-                                    <td>Reconstructs the continuous grayscale word envelope <code>I_ink(y, x)</code> left-to-right in 1 pass with a 40° beveled quill / cursive nib, subtracting each stroke's ink footprint from residual <code>R(y, x)</code>.</td>
-                                    <td>Zero premature vertical pixel slicing and zero ghost re-tracing over existing ink.</td>
+                                    <td><strong style="color:#38bdf8;">1. Clean Ink Field &amp; Orientation Pre-Processing</strong></td>
+                                    <td><code>ForgerWordEngine</code></td>
+                                    <td><strong>Voynich:</strong> Blue+green iron-gall luminance + morphological <em>Black Top-Hat</em> (~1.1 mm) to strip broad parchment stains &amp; verso show-through while protecting closed bowls.<br><strong>Seraphinianus:</strong> Automatic 90° upright redressment of sideways scans + <code>2&times;</code> bicubic upscaling on low-DPI (&lt; 9 px/mm) crops so tight cursive <code>'e'</code> eyes open naturally.</td>
+                                    <td>100% folio-agnostic, zero hardcoded folio rules, clean ink support without parchment grain artifacts.</td>
                                 </tr>
                                 <tr>
-                                    <td><strong style="color:#c084fc;">2. Gestemes (Mxx), Occam Disentanglement &amp; Forger Gate (Gxx)</strong></td>
-                                    <td><code>ForgerGlyphComposer</code> &amp; <code>GlyphCatalogue</code></td>
-                                    <td>Discovers elementary Gestemes (<code>M01..Mnn</code>), disentangles superposed benched gallows (<code>cth &rarr; ch + t</code>), composes strokes via spatial BPE/MDL, and clusters glyphs via Continuous Bézier Winding + Generative Substitutability Gate.</td>
-                                    <td>Eliminates <code>0L/1L</code> duplicate archetypes while enabling 100%-coverage Canonical Gxx folio retro-writing.</td>
-                                </tr>
-                                <tr>
-                                    <td><strong style="color:#10b981;">3. Cusp- &amp; Loop-Preserving Calligraphic Bézier Fit</strong></td>
+                                    <td><strong style="color:#10b981;">2. Dual Pen-Nib Ductus Vectorization</strong></td>
                                     <td><code>CalligraphicVectorizer</code></td>
-                                    <td>Crossing-preserving centerline graph, 11-o'clock 360° medial loop rings, bounce-back <code>'3'</code>-cusp tongue splicing, 2-pass geodesic cone tip completion, and differentiable/IoU-calibrated 40° quill width profiling.</td>
-                                    <td>Sharp inflections and complete stroke tips alongside the comparative <strong>Euler-Bernoulli</strong> skeleton (1–4 strokes max in Voynich; 1 continuous ribbon in Seraphinianus).</td>
+                                    <td><strong>Voynich (40° split quill):</strong> 1–4 honest strokes/letter (2-stroke descending <code>'o'</code>, straight vertical gallows stems first, 0.65 mm max nib).<br><strong>Seraphinianus (cursive):</strong> Tangent-continuous Eulerian traversal at crossings (smooth figure-8s) with arc-length-proportional sampling (no fixed 140-pt cap).</td>
+                                    <td>Single clean C² smoothing pass alongside comparative <strong>Euler-Bernoulli</strong> skeleton, zero contradictory post-passes.</td>
+                                </tr>
+                                <tr>
+                                    <td><strong style="color:#c084fc;">3. Glyph Composition &amp; Consensus Canonical Alphabet</strong></td>
+                                    <td><code>ForgerGlyphComposer</code> &amp; <code>GlyphCatalogue</code></td>
+                                    <td>Reunites split half-letters (<code>&le; 0.36 mm</code> or X-overlap), disentangles benched gallows (<code>cth &rarr; ch + t</code>), and induces emergent archetypes (<code>G01..Gnn</code>) via dimension-balanced DINOv2 + crisp <code>40&times;40</code> Bézier Ward-Fisher clustering with <code>48&times;48</code> consensus medoids.</td>
+                                    <td>Conservative duplicate-only merge (<code>IoU &ge; 0.78</code>), zero destructive EM overwrite, 100%-coverage Canonical Gxx folio retro-writing.</td>
                                 </tr>
                             </tbody>
                         </table>
 
-                        <h3 style="margin-top:16px;">🛡️ Anti-Circularity Firewall &amp; Word-Level vs. Glyph-Level Transcriptions</h3>
+                        <h3 style="margin-top:16px;">🛡️ Anti-Circularity Firewall &amp; Honest EVA / XML Reference Scoring</h3>
                         <div style="background:#091e17; border-left:4px solid #10b981; border-radius:4px; padding:12px 16px; margin-bottom:12px; font-size:0.80rem; line-height:1.6;">
                             <strong style="color:#34d399;">100% Blind Unsupervised Discovery &amp; Emergent Retro-Transcription:</strong>
                             Segmentation, Bézier ductus fitting, and Ward archetype clustering run <strong>100% blind</strong> to EVA, Currier, v101, and Voynichese labels. Because 100% of word ink is assigned to emergent archetypes (<code>G01..Gnn</code>), every word automatically receives a visual <strong>Emergent Retro-Transcription</strong> from canonical cluster medoids.
                         </div>
                         <div style="background:#0c1222; border:1px solid #1e293b; border-radius:6px; padding:12px; font-size:0.78rem; line-height:1.6; color:var(--text-muted);">
-                            <strong style="color:#f59e0b;">Reference Cross-Referencing Scope:</strong><br>
-                            &bull; <strong>Glyph &amp; Archetype Views (<code>EVA</code> + <code>Voynichese 2014 XML</code>):</strong> Individual glyph and archetype cards display morphological <strong>EVA</strong> alignment and empirical left-to-right <strong>Voynichese XML</strong> token-vote purity.<br>
+                            <strong style="color:#f59e0b;">How Reference Scores Work (Single Source: Voynichese 2014 XML):</strong><br>
+                            &bull; <strong>Archetype Cards (<code>EVA / Voynichese XML</code>):</strong> Displays the single empirical majority EVA character from the <strong>Voynichese 2014 XML</strong> transcription aligned left-to-right across the cluster's instances, alongside its exact <strong>XML vote purity %</strong> (the fraction of cluster members landing on that character; note that frequent letters like <code>'o'</code> can dominate impure or split clusters).<br>
                             &bull; <strong>Word Inspector View (<code>EVA · Currier · v101</code>):</strong> Full 3-scheme reference transliterations (<code>EVA</code>, <code>Currier</code>, and <code>v101</code>) are displayed exclusively at the lexical word level alongside the emergent <code>Gxx</code> retro-transcription bar.
                         </div>
                     </div>
@@ -4542,7 +4542,7 @@ def generate_explorer_html(
                 let matchHeader = '';
                 let refSvgElem = '';
                 if (currentMs === 'voynich' && evaEq) {{
-                    matchHeader = `<div style="color:var(--accent); font-size:0.85rem; font-weight:bold;">${{engineLabel}} <span style="font-size:0.75rem; color:var(--success); font-weight:normal;">(${{cm ? cm.confidence_pct : 85}}% match)</span></div>`;
+                    matchHeader = `<div style="color:var(--accent); font-size:0.85rem; font-weight:bold;" title="Consensus 48x48 cluster medoid extracted with the 40° split-quill model (100% blind to EVA)">${{engineLabel}} <span style="font-size:0.72rem; color:var(--text-muted); font-weight:normal;">(48&times;48 Consensus Medoid)</span></div>`;
                     refSvgElem = `
                         <div class="c-box" style="display:flex; flex-direction:column; justify-content:center; align-items:center; background:#0b0f19;">
                             <div style="font-family:'VoynichEVA', monospace; font-size:2.8rem; color:#fbbf24; line-height:1;">${{evaEq}}</div>
@@ -4553,26 +4553,18 @@ def generate_explorer_html(
                     refSvgElem = '';
                 }}
 
-                // Display EVA & Voynichese alignment on the card (Voynich) or Morphological Graphical Profile (Seraphinianus)
+                // Display single unified EVA / Voynichese 2014 XML vote reference (Voynich) or Morphological Graphical Profile (Seraphinianus)
                 const multi = a.corpus_matches || {{}};
                 let schemesSummaryHtml = '';
                 if (currentMs === 'voynich') {{
-                    const sList = [
-                        {{ k: 'eva', label: 'EVA', col: '#f59e0b' }},
-                        {{ k: 'voynichese', label: 'Voynichese (XML)', col: '#10b981' }}
-                    ];
+                    const vm = multi.voynichese || multi.eva || {{}};
+                    const sym = vm.symbol || evaEq || '—';
+                    const purity = vm.confidence_pct != null ? vm.confidence_pct : (cm ? cm.confidence_pct : 0);
                     schemesSummaryHtml = `
-                        <div style="display:grid; grid-template-columns:repeat(2, 1fr); gap:4px; margin:6px 0; background:#0b132b; border:1px solid #1e293b; border-radius:4px; padding:4px;">
-                            ${{sList.map(s => {{
-                                const sm = multi[s.k] || {{}};
-                                return `
-                                    <div style="text-align:center;">
-                                        <div style="font-size:0.55rem; color:${{s.col}}; font-weight:bold;">${{s.label}}</div>
-                                        <div style="font-size:0.85rem; font-family:monospace; font-weight:bold; color:#fff;">${{sm.symbol || '—'}}</div>
-                                        <div style="font-size:0.58rem; color:var(--success); font-weight:bold;">${{sm.confidence_pct || 75}}%</div>
-                                    </div>
-                                `;
-                            }}).join('')}}
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin:6px 0; background:#0b132b; border:1px solid #1e293b; border-radius:4px; padding:5px 8px;" title="Empirical majority EVA character from the Voynichese 2014 XML transcription across this cluster's instances (never used during clustering).">
+                            <span style="font-size:0.58rem; color:#f59e0b; font-weight:bold; text-transform:uppercase;">EVA / Voynichese XML</span>
+                            <span style="font-size:0.9rem; font-family:monospace; font-weight:bold; color:#fff;">${{sym}}</span>
+                            <span style="font-size:0.62rem; color:var(--success); font-weight:bold;">${{purity}}% XML vote</span>
                         </div>
                     `;
                 }} else {{
