@@ -324,14 +324,14 @@ class GlyphCatalogue:
         X_raw = np.nan_to_num(X_raw, nan=0.0, posinf=0.0, neginf=0.0)
         X_scaled = StandardScaler().fit_transform(X_raw).astype(np.float32)
 
-        # Clean post-scaler subspace weights (kinematics + scale + crisp Bézier + DINOv2)
+        # Dimension-balanced post-scaler weights (normalize block L2 energy by sqrt(block_dim)!)
         weights = np.ones(X_scaled.shape[1], dtype=np.float32)
-        weights[0:3] = 2.2     # continuous winding & soft closure
-        weights[3:6] = 2.4     # physical mm scale (log_h, log_w, log_area)
-        weights[6:10] = 1.4    # hole_ratio, aspect, fill, stroke_count
-        weights[19:119] = 0.65 # 10x10 fixed-mm Bézier canvas
-        weights[119:183] = 0.35 # 8x8 density grid
-        weights[183:] = 1.85   # 16-D DINOv2 visual embeddings
+        weights[0:3] = 1.80     # continuous winding & soft closure (3 dims)
+        weights[3:6] = 1.40     # physical mm scale (3 dims, moderated so '8' != '9')
+        weights[6:10] = 1.10    # hole_ratio, aspect, fill, stroke_count (4 dims)
+        weights[19:119] = 0.38  # 10x10 fixed-mm Bézier canvas (100 dims -> block norm ~3.8)
+        weights[119:183] = 0.20 # 8x8 density grid (64 dims -> block norm ~1.6)
+        weights[183:] = 1.60    # 16-D DINOv2 visual embeddings (16 dims -> block norm ~6.4, dominant)
         return X_scaled * weights[None, :]
 
     # ------------------------------------------------------------------
@@ -409,7 +409,7 @@ class GlyphCatalogue:
                 mu1, w1 = _stats(nm[c1])
                 mu2, w2 = _stats(nm[c2])
                 rho = float(np.linalg.norm(mu1 - mu2)) / math.sqrt(max(1e-6, (w1 + w2) / float(len(nm[c1]) + len(nm[c2]))))
-                sc = rho * (((len(nm[c1]) + len(nm[c2])) * w_sc) / float(N_lex)) ** 0.18
+                sc = rho * (((len(nm[c1]) + len(nm[c2])) * w_sc) / float(N_lex)) ** 0.35
                 uid += 1
                 heapq.heappush(pq, (-sc, uid, tg, root, c1, c2, w1 * w_sc, w2 * w_sc, rho))
 
@@ -432,7 +432,7 @@ class GlyphCatalogue:
                         mu1, cw1 = _stats(nm_l[cc1])
                         mu2, cw2 = _stats(nm_l[cc2])
                         r_c = float(np.linalg.norm(mu1 - mu2)) / math.sqrt(max(1e-6, (cw1 + cw2) / float(len(nm_l[cc1]) + len(nm_l[cc2]))))
-                        sc_c = r_c * (((len(nm_l[cc1]) + len(nm_l[cc2])) * w_sc_l) / float(N_lex)) ** 0.18
+                        sc_c = r_c * (((len(nm_l[cc1]) + len(nm_l[cc2])) * w_sc_l) / float(N_lex)) ** 0.35
                         uid += 1
                         heapq.heappush(pq, (-sc_c, uid, tg_k, ch, cc1, cc2, cw1 * w_sc_l, cw2 * w_sc_l, r_c))
             snapshots.append((len(leaves), sum(x[3] for x in leaves) / tss, rho, list(leaves)))
@@ -615,21 +615,25 @@ class GlyphCatalogue:
             centroid = np.mean(c_pts, axis=0, keepdims=True)
             dists = pairwise_distances(c_pts, centroid).ravel()
 
-            # Select best generative medoid among top-20 centroid candidates on crisp 40x40 canvas
+            # Select consensus-aligned medoid: build 48x48 mean consensus raster of the closest 32 members
+            # and pick the candidate exemplar with highest soft IoU against the cluster consensus!
             best_loc = int(np.argmin(dists))
             if len(indices) > 2:
-                cands = np.argsort(dists)[:min(20, len(indices))]
-                evals = list(range(0, len(indices), max(1, len(indices) // 48)))[:48]
-                union_l = sorted(set(int(x) for x in cands) | set(evals))
-                cf = {li: self.render_bezier_mm_canvas(self.extract_canonical_strokes_mm(c_glyphs[li], stroke_key), 40, win_m).ravel() for li in union_l}
-                cn = {li: self.render_bezier_mm_canvas(self.extract_canonical_strokes_mm(c_glyphs[li], stroke_key), 32, None).ravel() for li in union_l}
-                ef_m, en_m = np.stack([cf[li] for li in evals]), np.stack([cn[li] for li in evals])
+                cands = np.argsort(dists)[:min(24, len(indices))]
+                evals = np.argsort(dists)[:min(36, len(indices))]
+                union_l = sorted(set(int(x) for x in cands) | set(int(x) for x in evals))
+                cf = {li: self.render_bezier_mm_canvas(self.extract_canonical_strokes_mm(c_glyphs[li], stroke_key), 48, win_m).ravel() for li in union_l}
+                cn = {li: self.render_bezier_mm_canvas(self.extract_canonical_strokes_mm(c_glyphs[li], stroke_key), 36, None).ravel() for li in union_l}
+                cons_f = np.mean([cf[int(li)] for li in evals], axis=0)
+                cons_n = np.mean([cn[int(li)] for li in evals], axis=0)
                 best_sc = -1e9
                 for li in cands:
                     li = int(li)
-                    uf = np.maximum(ef_m, cf[li]).sum(axis=1)
-                    un = np.maximum(en_m, cn[li]).sum(axis=1)
-                    sc = float(np.mean(0.55 * np.where(uf > 1e-5, np.minimum(ef_m, cf[li]).sum(axis=1) / np.maximum(uf, 1e-5), 0.0) + 0.45 * np.where(un > 1e-5, np.minimum(en_m, cn[li]).sum(axis=1) / np.maximum(un, 1e-5), 0.0)))
+                    uf = float(np.sum(np.maximum(cons_f, cf[li])))
+                    un = float(np.sum(np.maximum(cons_n, cn[li])))
+                    sc_f = float(np.sum(np.minimum(cons_f, cf[li]))) / max(1e-5, uf)
+                    sc_n = float(np.sum(np.minimum(cons_n, cn[li]))) / max(1e-5, un)
+                    sc = 0.55 * sc_f + 0.45 * sc_n
                     if sc > best_sc:
                         best_sc, best_loc = sc, li
 

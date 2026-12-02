@@ -124,14 +124,35 @@ class ForgerWordEngine:
                     if 1 <= int(np.sum(em)) <= max(14, int(round(0.50 * (ppm ** 2)))):
                         support_mask[em] = False
         elif not is_serafini:
-            # Union Sauvola with continuous MAD-normalized faded ink across the whole word box
+            # Morphological Black Top-Hat (radius ~1.15 mm) isolates fine 0.3-1.0 mm quill strokes
+            # while rejecting broad >2 mm parchment stains and verso show-through!
+            k_th = max(9, int(round(2.3 * ppm)) | 1)
+            se_th = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_th, k_th))
+            tophat = cv2.morphologyEx(gray.astype(np.uint8), cv2.MORPH_BLACKHAT, se_th).astype(np.float32)
+            gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
+            gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
+            grad_mag = np.hypot(gx, gy)
+
             pad_s = np.pad(support_mask, 1, mode="constant", constant_values=False)
             prot_holes = (binary_fill_holes(pad_s) & (~pad_s))[1:-1, 1:-1] if np.any(support_mask) else np.zeros_like(support_mask)
-            faded_ink = (ink_field >= 0.28) & (~prot_holes)
+            # Only recover faded ink where Black Top-Hat confirms a genuine fine stroke (not a flat stain!)
+            faded_ink = (ink_field >= 0.30) & (tophat >= 11.0) & (~prot_holes)
             merged_sup = support_mask | faded_ink
-            closed_sup = (cv2.morphologyEx(merged_sup.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), dtype=np.uint8)) > 0) & (ink_field >= 0.16)
+            closed_sup = (cv2.morphologyEx(merged_sup.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), dtype=np.uint8)) > 0) & (ink_field >= 0.18) & (tophat >= 8.0)
             closed_sup[prot_holes] = False
-            support_mask = GlyphSegmenter._clean_word_mask_border_bleed(merged_sup | closed_sup, scale_calib=scale_calib)
+            cand_sup = GlyphSegmenter._clean_word_mask_border_bleed(merged_sup | closed_sup, scale_calib=scale_calib)
+
+            # Reject flat low-gradient parchment stains / verso bleed components
+            lbl_st, n_st = label(cand_sup, structure=np.ones((3, 3), dtype=bool))
+            if n_st >= 1:
+                clean_st = np.zeros_like(cand_sup)
+                for sid in range(1, n_st + 1):
+                    sm = (lbl_st == sid)
+                    if float(np.percentile(tophat[sm], 80)) >= 12.0 or float(np.percentile(grad_mag[sm], 80)) >= 22.0:
+                        clean_st |= sm
+                support_mask = clean_st
+            else:
+                support_mask = cand_sup
 
         # Identify genuine enclosed character holes and fill 1px dark pinholes
         pad_m = np.pad(support_mask, 1, mode="constant", constant_values=False)

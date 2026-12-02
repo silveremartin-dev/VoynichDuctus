@@ -98,6 +98,63 @@ def purge_legacy_dataset_artifacts(atlas_dir: Path) -> Tuple[int, int]:
     return purged_v, purged_s
 
 
+def _split_disjoint_serafini_words(pdata: Dict[str, Any], img_bgr: Any) -> None:
+    """Splits merged Seraphinianus word boxes across genuine white vertical gaps (>= 1.15 mm)."""
+    import numpy as np
+    gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
+    H, W = gray.shape[:2]
+    ppm = float(H) / 350.0
+    min_gap_px = max(5, int(round(1.15 * ppm)))
+    new_words = []
+    for w in pdata.get("words", []):
+        y0, x0, y1, x1 = [int(v) for v in w["bbox"][:4]]
+        y0, x0 = max(0, y0), max(0, x0)
+        y1, x1 = min(H, y1), min(W, x1)
+        if (x1 - x0) < 2 * min_gap_px + 6 or (y1 - y0) < 4:
+            new_words.append(w)
+            continue
+        crop = gray[y0:y1, x0:x1]
+        bg = float(np.percentile(crop, 82))
+        ink = crop < (bg - 20.0)
+        col_ink = np.any(ink, axis=0)
+        # Find empty column runs >= min_gap_px inside [x0..x1]
+        cuts = [0]
+        i = 0
+        cw = x1 - x0
+        while i < cw:
+            if not col_ink[i]:
+                j = i
+                while j < cw and not col_ink[j]:
+                    j += 1
+                if i > 2 and j < cw - 2 and (j - i) >= min_gap_px:
+                    cuts.append((i + j) // 2)
+                i = j
+            else:
+                i += 1
+        cuts.append(cw)
+        if len(cuts) <= 2:
+            new_words.append(w)
+            continue
+        valid_subs = []
+        for k in range(len(cuts) - 1):
+            a, b = cuts[k], cuts[k + 1]
+            sub_ink = ink[:, a:b]
+            if int(np.sum(sub_ink)) < 10:
+                continue
+            ys_s, xs_s = np.where(sub_ink)
+            valid_subs.append((y0 + int(ys_s.min()), x0 + a + int(xs_s.min()), y0 + int(ys_s.max()) + 1, x0 + a + int(xs_s.max()) + 1))
+        if len(valid_subs) <= 1:
+            new_words.append(w)
+            continue
+        base_id = w["word_id"]
+        for si, (sy0, sx0, sy1, sx1) in enumerate(valid_subs):
+            wc = dict(w)
+            wc["word_id"] = base_id if si == 0 else f"{base_id}_s{si}"
+            wc["bbox"] = [sy0, sx0, sy1, sx1]
+            new_words.append(wc)
+    pdata["words"] = new_words
+
+
 def process_manuscript_workbench(
     ms_dir: Path,
     page_ids: List[str],
@@ -124,6 +181,9 @@ def process_manuscript_workbench(
         img_bgr = cv2.imread(str(img_path))
         if img_bgr is None:
             raise FileNotFoundError(f"Missing page scan image: {img_path}")
+
+        if manuscript_type == "seraphinianus":
+            _split_disjoint_serafini_words(pdata, img_bgr)
 
         page_items.append((pdata, img_bgr))
         json_paths.append(jf)
