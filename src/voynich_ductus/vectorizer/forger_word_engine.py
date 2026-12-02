@@ -124,33 +124,32 @@ class ForgerWordEngine:
                     if 1 <= int(np.sum(em)) <= max(14, int(round(0.50 * (ppm ** 2)))):
                         support_mask[em] = False
         elif not is_serafini:
-            # Morphological Black Top-Hat (radius ~1.15 mm) isolates fine 0.3-1.0 mm quill strokes
-            # while rejecting broad >2 mm parchment stains and verso show-through!
-            k_th = max(9, int(round(2.3 * ppm)) | 1)
+            # Morphological Black Top-Hat (radius ~1.1 mm) strictly isolates fine 0.3-1.0 mm quill
+            # strokes while eliminating broad parchment stains, vellum grain, and verso show-through!
+            k_th = max(9, int(round(2.2 * ppm)) | 1)
             se_th = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_th, k_th))
             tophat = cv2.morphologyEx(gray.astype(np.uint8), cv2.MORPH_BLACKHAT, se_th).astype(np.float32)
-            gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
-            gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
-            grad_mag = np.hypot(gx, gy)
 
             pad_s = np.pad(support_mask, 1, mode="constant", constant_values=False)
             prot_holes = (binary_fill_holes(pad_s) & (~pad_s))[1:-1, 1:-1] if np.any(support_mask) else np.zeros_like(support_mask)
-            # Only recover faded ink where Black Top-Hat confirms a genuine fine stroke (not a flat stain!)
-            faded_ink = (ink_field >= 0.30) & (tophat >= 11.0) & (~prot_holes)
-            merged_sup = support_mask | faded_ink
-            closed_sup = (cv2.morphologyEx(merged_sup.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), dtype=np.uint8)) > 0) & (ink_field >= 0.18) & (tophat >= 8.0)
+            # Require genuine Black Top-Hat stroke contrast everywhere (rejects flat stains & noise!)
+            strong_sup = support_mask & (tophat >= 13.0)
+            faded_ink = (ink_field >= 0.36) & (tophat >= 16.0) & (~prot_holes)
+            merged_sup = strong_sup | faded_ink
+            closed_sup = (cv2.morphologyEx(merged_sup.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), dtype=np.uint8)) > 0) & (tophat >= 11.0)
             closed_sup[prot_holes] = False
             cand_sup = GlyphSegmenter._clean_word_mask_border_bleed(merged_sup | closed_sup, scale_calib=scale_calib)
 
-            # Reject flat low-gradient parchment stains / verso bleed components
+            # Reject low-contrast parchment stain components (strictly Top-Hat based, no noisy gradient loophole)
             lbl_st, n_st = label(cand_sup, structure=np.ones((3, 3), dtype=bool))
+            min_comp_px = max(10, int(round(0.24 * (ppm ** 2))))
             if n_st >= 1:
                 clean_st = np.zeros_like(cand_sup)
                 for sid in range(1, n_st + 1):
                     sm = (lbl_st == sid)
-                    if float(np.percentile(tophat[sm], 80)) >= 12.0 or float(np.percentile(grad_mag[sm], 80)) >= 22.0:
+                    if int(np.sum(sm)) >= min_comp_px and float(np.percentile(tophat[sm], 85)) >= 21.0:
                         clean_st |= sm
-                support_mask = clean_st
+                support_mask = clean_st if np.any(clean_st) else cand_sup
             else:
                 support_mask = cand_sup
 

@@ -679,88 +679,8 @@ class CalligraphicVectorizer:
             elif tour_pts[-1][1] < tour_pts[0][1]:
                 tour_pts.reverse()
 
-        tour_pts = self._inject_serafini_curls(tour_pts, comp_mask, ppm)
         p_w = self._parameterize_stroke(tour_pts, dist_map, ppm, is_serafini=True, is_macro=is_macro)
         return self._wrap_serafini_stroke(p_w, ppm, is_macro)
-
-    @staticmethod
-    def _inject_serafini_curls(
-        tour_pts: List[Tuple[float, float]],
-        comp_mask: np.ndarray,
-        ppm: float,
-        min_radius_mm: float = 0.36,
-    ) -> List[Tuple[float, float]]:
-        """
-        Single clean Seraphinianus curliness pass (NEVER touches straight slashes):
-          1. Local radius of curvature `R(s) < min_radius_mm`: opens sharp hairpins/cusps
-             (e.g. G19 J/Z bottom loop) into smooth elliptical loops.
-          2. Upper ink contour bumps (`>= 2.4 px` above horizontal trunk, e.g. G27 3-'e' wavelets
-             whose white eyes were plugged by scan blur): opens each distinct upward bump into
-             a clean CCW elliptical 'e' loop!
-        """
-        if len(tour_pts) < 6:
-            return tour_pts
-        arr = np.asarray(tour_pts, dtype=np.float64)
-        chord = math.hypot(float(arr[-1, 0] - arr[0, 0]), float(arr[-1, 1] - arr[0, 1]))
-        arc = float(np.sum(np.hypot(np.diff(arr[:, 0]), np.diff(arr[:, 1]))))
-        if arc < 4.0 or (chord / max(1e-4, arc)) >= 0.82:
-            return tour_pts
-
-        H, W = comp_mask.shape
-        # Precompute upper ink contour y_top(x) for horizontal bump detection
-        y_top = np.full(W, -1, dtype=np.int32)
-        for x in range(W):
-            ys_col = np.where(comp_mask[:, x])[0]
-            if len(ys_col) > 0:
-                y_top[x] = int(ys_col[0])
-
-        # Local turning curvature along tour
-        ys_s = gaussian_filter1d(arr[:, 0], sigma=0.8, mode="nearest")
-        xs_s = gaussian_filter1d(arr[:, 1], sigma=0.8, mode="nearest")
-        dy, dx = np.gradient(ys_s), np.gradient(xs_s)
-        ddy, ddx = np.gradient(dy), np.gradient(dx)
-        kappa = np.abs(dx * ddy - dy * ddx) / np.maximum(1e-4, (dx * dx + dy * dy) ** 1.5)
-        k_thr = 1.0 / max(1.2, min_radius_mm * ppm)
-
-        r_loop = max(1.40, 0.25 * ppm)
-        out: List[Tuple[float, float]] = [tour_pts[0]]
-        last_curl_xy: Optional[Tuple[float, float]] = None
-        min_sep_px = max(3.8, 0.62 * ppm)
-
-        for i in range(1, len(tour_pts) - 1):
-            py, px = tour_pts[i]
-            out.append((py, px))
-            if last_curl_xy is not None and math.hypot(py - last_curl_xy[0], px - last_curl_xy[1]) < min_sep_px:
-                continue
-
-            # Rule 1: Sharp curvature hairpin (local radius R < min_radius_mm)
-            is_sharp_peak = (kappa[i] > k_thr and kappa[i] >= kappa[i - 1] and kappa[i] >= kappa[i + 1])
-            # Rule 2: Distinct upward ink bump above a flat horizontal trunk (G27 'eee' wavelets)
-            xi = int(np.clip(round(px), 1, W - 2))
-            bump_h = (py - float(y_top[xi])) if y_top[xi] >= 0 else 0.0
-            is_upper_bump = (
-                abs(dx[i]) > 1.5 * abs(dy[i])
-                and bump_h >= max(2.4, 0.36 * ppm)
-                and y_top[xi - 1] >= 0 and y_top[xi + 1] >= 0
-                and y_top[xi] <= y_top[xi - 1] and y_top[xi] <= y_top[xi + 1]
-            )
-
-            if is_sharp_peak or is_upper_bump:
-                lobe_h = max(2.4, min(0.65 * ppm, bump_h if is_upper_bump else 1.8 * r_loop))
-                # Direction of loop center: upward for upper bump, or normal to tangent for sharp hairpin
-                if is_upper_bump:
-                    uy, ux = -1.0, 0.0
-                else:
-                    # Normal pointing toward concave side (ddx, ddy)
-                    nn = max(1e-4, math.hypot(float(ddy[i]), float(ddx[i])))
-                    uy, ux = float(ddy[i]) / nn, float(ddx[i]) / nn
-                tip = (py + lobe_h * uy, px + lobe_h * ux)
-                loop_pts = CalligraphicVectorizer._open_side_lobe_into_loop((py, px), tip, ppm)
-                out.extend(loop_pts[1:])
-                last_curl_xy = (py, px)
-
-        out.append(tour_pts[-1])
-        return out
 
     def _wrap_serafini_stroke(
         self,

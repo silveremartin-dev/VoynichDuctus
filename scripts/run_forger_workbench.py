@@ -99,14 +99,42 @@ def purge_legacy_dataset_artifacts(atlas_dir: Path) -> Tuple[int, int]:
 
 
 def _split_disjoint_serafini_words(pdata: Dict[str, Any], img_bgr: Any) -> None:
-    """Splits merged Seraphinianus word boxes across genuine white vertical gaps (>= 1.15 mm)."""
+    """
+    1. Reunites Seraphinianus word boxes accidentally sliced horizontally in half across a line
+       boundary (e.g. p011 L020/L021 at y=1266-1268: vertical gap <= 3 px & >= 55% X overlap).
+    2. Splits merged word boxes across genuine white vertical gaps (>= 1.15 mm).
+    """
     import numpy as np
     gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
     H, W = gray.shape[:2]
     ppm = float(H) / 350.0
+
+    # Step 1: Reunite horizontally-halved words touching vertically with strong X overlap
+    raw_ws = [dict(w) for w in pdata.get("words", [])]
+    used = [False] * len(raw_ws)
+    merged_ws = []
+    for i, wa in enumerate(raw_ws):
+        if used[i]:
+            continue
+        ya0, xa0, ya1, xa1 = [int(v) for v in wa["bbox"][:4]]
+        used[i] = True
+        for j in range(i + 1, len(raw_ws)):
+            if used[j]:
+                continue
+            yb0, xb0, yb1, xb1 = [int(v) for v in raw_ws[j]["bbox"][:4]]
+            v_gap = max(yb0 - ya1, ya0 - yb1)
+            ov_x = min(xa1, xb1) - max(xa0, xb0)
+            min_w = max(1, min(xa1 - xa0, xb1 - xb0))
+            if v_gap <= 3 and (ov_x / float(min_w)) >= 0.55 and (max(ya1, yb1) - min(ya0, yb0)) <= int(round(10.0 * ppm)):
+                ya0, xa0 = min(ya0, yb0), min(xa0, xb0)
+                ya1, xa1 = max(ya1, yb1), max(xa1, xb1)
+                used[j] = True
+        wa["bbox"] = [ya0, xa0, ya1, xa1]
+        merged_ws.append(wa)
+
     min_gap_px = max(5, int(round(1.15 * ppm)))
     new_words = []
-    for w in pdata.get("words", []):
+    for w in merged_ws:
         y0, x0, y1, x1 = [int(v) for v in w["bbox"][:4]]
         y0, x0 = max(0, y0), max(0, x0)
         y1, x1 = min(H, y1), min(W, x1)
