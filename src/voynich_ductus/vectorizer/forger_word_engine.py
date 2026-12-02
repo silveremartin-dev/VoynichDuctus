@@ -163,23 +163,22 @@ class ForgerWordEngine:
                     if 1 <= int(np.sum(em)) <= max(14, int(round(0.50 * (ppm ** 2)))):
                         support_mask[em] = False
 
-        # Recover connected faint stroke arches (I_ink >= 0.24) attached to support_mask without opening vellum stains
-        if not is_serafini and np.any(support_mask):
+        # On Voynich, recover faded iron-gall ink anywhere inside the word box (not only inside a
+        # narrow Sauvola halo!) so faded letters like 'o', 'c', 'r' never vanish, while protecting
+        # interior closed bowls (`prot_holes`) and stripping border bleed.
+        if not is_serafini:
             pad_s = np.pad(support_mask, 1, mode="constant", constant_values=False)
-            prot_holes = (binary_fill_holes(pad_s) & (~pad_s))[1:-1, 1:-1]
-            grow_px = max(2, int(round(0.32 * ppm)))
-            halo = binary_dilation(support_mask, structure=np.ones((3, 3), dtype=bool), iterations=grow_px)
-            win_s = max(11, int(round(4.1 * ppm)) | 1)
-            if precomputed_sauvola is not None and crop_box is not None:
-                t_s = precomputed_sauvola[crop_box[0]:crop_box[2], crop_box[1]:crop_box[3]]
-            else:
-                w_eff = max(3, min(win_s, (min(gray.shape) - 1) | 1))
-                t_s = threshold_sauvola(gray, window_size=w_eff, k=0.10, r=128.0)
-            faint_bridge = halo & (~prot_holes) & (ink_field >= 0.20) & (gray < t_s * 1.03)
-            merged_sup = support_mask | faint_bridge
-            # Bridge 1-2 px dry-ink fissures along faded strokes without ever plugging interior loop holes!
+            prot_holes = (binary_fill_holes(pad_s) & (~pad_s))[1:-1, 1:-1] if np.any(support_mask) else np.zeros_like(support_mask)
+            # Genuine continuous iron-gall ink anywhere in the word crop (already MAD-normalized!)
+            faded_ink = (ink_field >= 0.30) & (~prot_holes)
+            if np.any(support_mask):
+                grow_px = max(2, int(round(0.35 * ppm)))
+                halo = binary_dilation(support_mask, structure=np.ones((3, 3), dtype=bool), iterations=grow_px)
+                faded_ink |= (halo & (~prot_holes) & (ink_field >= 0.18))
+            merged_sup = support_mask | faded_ink
+            # Bridge 1-2 px dry-ink fissures along faded strokes without plugging interior bowls
             closed_sup = cv2.morphologyEx(merged_sup.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), dtype=np.uint8)) > 0
-            closed_sup &= (ink_field >= 0.16)
+            closed_sup &= (ink_field >= 0.15)
             closed_sup[prot_holes] = False
             support_mask = GlyphSegmenter._clean_word_mask_border_bleed(merged_sup | closed_sup, scale_calib=scale_calib)
 
@@ -726,12 +725,12 @@ class ForgerWordEngine:
 
             work_regions.append(cm)
 
-        # Reject isolated sub-nib parchment specks (`span < 0.72 mm`) when genuine letter strokes exist in the word!
+        # Reject tiny isolated parchment specks (`span < 0.45 mm`) when genuine letter strokes exist
         if len(work_regions) > 1:
             substantive = [
                 rm for rm in work_regions
-                if (int(np.ptp(np.where(rm)[0])) + 1) * mm_per_px >= 0.72
-                or (int(np.ptp(np.where(rm)[1])) + 1) * mm_per_px >= 0.72
+                if (int(np.ptp(np.where(rm)[0])) + 1) * mm_per_px >= 0.45
+                or (int(np.ptp(np.where(rm)[1])) + 1) * mm_per_px >= 0.45
             ]
             if substantive:
                 work_regions = substantive
@@ -771,16 +770,15 @@ class ForgerWordEngine:
                     w_pts = self._refine_bezier_stroke_on_grayscale(w_pts, residual, ink_field, holes_mask, ppm)
 
                 pred_f = self.render_stroke_field(w_pts, (H, W), gain=1.0)
-                # Verify stroke explains genuine remaining grayscale ink (reject ghost/retrace strokes!)
+                # Verify stroke explains genuine remaining grayscale ink (reject ghost/retrace strokes)
                 explained_mass = float(np.sum(np.minimum(residual, pred_f)))
                 pred_mass = max(1e-4, float(np.sum(pred_f)))
                 if len(word_strokes) > 0:
-                    # Strict anti-double-pass gate: never re-trace over already-covered ink!
-                    if (explained_mass / pred_mass) < 0.30 and explained_mass < 0.14 * (ppm ** 2):
+                    if (explained_mass / pred_mass) < 0.22 and explained_mass < 0.10 * (ppm ** 2):
                         continue
 
-                # Subtract explained ink from word residual!
-                residual = np.maximum(0.0, residual - 1.10 * pred_f)
+                # Subtract explained ink from word residual
+                residual = np.maximum(0.0, residual - 0.85 * pred_f)
                 arc_mm = CalligraphicVectorizer._polyline_arc_mm(w_pts, mm_per_px)
                 mean_w = float(np.mean([p[2] for p in w_pts]))
                 word_strokes.append({
@@ -855,7 +853,7 @@ class ForgerWordEngine:
                     u_pred = self.render_stroke_field(uw_pts, (H, W), gain=1.0)
                     u_new_mass = float(np.sum(np.where(rendered_cov == 0, u_pred, 0.0)))
                     u_tot_mass = max(1e-4, float(np.sum(u_pred)))
-                    if (u_new_mass / u_tot_mass) < 0.42:
+                    if (u_new_mass / u_tot_mass) < 0.36:
                         continue
                     word_strokes.append({
                         "stroke_id": f"fg_s{len(word_strokes):02d}",

@@ -513,46 +513,44 @@ class ForgerGlyphComposer:
                 score = float(dx_local) - 0.35 * abs(ys_s[i] - base_y)
                 cands.append((score, i))
 
-        # Greedily select well-spaced rightward split indices in monotonic X order
-        splits = [0]
-        last_split_idx = 0
-        last_split_x = float(xs[0])
-        for _sc, i in sorted(cands, key=lambda t: t[1]):
-            dx_from_last_mm = (float(xs[i]) - last_split_x) * mm_per_px
-            dx_to_end_mm = (float(xs.max()) - float(xs[i])) * mm_per_px
-            if i - last_split_idx >= 5 and dx_from_last_mm >= min_char_w_mm and dx_to_end_mm >= min_char_w_mm * 0.85:
-                splits.append(i)
-                last_split_idx = i
-                last_split_x = float(xs[i])
-        splits.append(N)
+        # Non-maximum suppression by score so identical local cursive transitions always cut
+        # at the exact same baseline valleys regardless of word length.
+        chosen_splits: List[int] = []
+        min_gap_mm = max(1.35, min(1.55, float(min_char_w_mm)))
+        x_start_mm = float(xs[0]) * mm_per_px
+        x_end_mm = float(xs.max()) * mm_per_px
+        for _sc, i in sorted(cands, key=lambda t: -t[0]):
+            xi_mm = float(xs[i]) * mm_per_px
+            if (xi_mm - x_start_mm) < min_gap_mm * 0.80 or (x_end_mm - xi_mm) < min_gap_mm * 0.80:
+                continue
+            if all(abs(i - cj) >= 5 and abs(xi_mm - float(xs[cj]) * mm_per_px) >= min_gap_mm for cj in chosen_splits):
+                chosen_splits.append(i)
+        splits = [0] + sorted(chosen_splits) + [N]
 
-        # Fallback: split any remaining overly-wide cursive run (> 5.2 mm) at its best rightward midpoint
-        refined_splits = [splits[0]]
-        for k in range(len(splits) - 1):
-            a, b = splits[k], splits[k + 1]
-            seg_w_mm = (float(xs[a:b].max()) - float(xs[a:b].min())) * mm_per_px if b > a else 0.0
-            if seg_w_mm > 5.2 and (b - a) >= 16:
-                n_chunks = max(2, int(round(seg_w_mm / 3.0)))
-                x_min_s, x_max_s = float(xs[a:b].min()), float(xs[a:b].max())
-                prev_cut = a
-                for ci in range(1, n_chunks):
-                    target_x = x_min_s + (x_max_s - x_min_s) * (float(ci) / float(n_chunks))
-                    # Find best rightward point near target_x near baseline
+        # Recursively split any remaining wide multi-letter run (> 4.0 mm) at its single best
+        # rightward baseline valley near the middle so every glyph is a true single letter (~1.5-4.0 mm).
+        for _pass in range(3):
+            refined_splits = [splits[0]]
+            changed = False
+            for k in range(len(splits) - 1):
+                a, b = splits[k], splits[k + 1]
+                seg_w_mm = (float(xs[a:b].max()) - float(xs[a:b].min())) * mm_per_px if b > a else 0.0
+                if seg_w_mm > 4.0 and (b - a) >= 14:
+                    lo_j = a + max(4, int(0.30 * (b - a)))
+                    hi_j = b - max(4, int(0.30 * (b - a)))
                     best_j = None
-                    best_cost = 1e9
-                    for j in range(prev_cut + 5, b - 5):
-                        dx_j = xs_s[min(N - 1, j + 2)] - xs_s[max(0, j - 2)]
-                        if dx_j <= 0.0:
-                            continue
-                        cost = abs(float(xs[j]) - target_x) * mm_per_px + 0.45 * abs(float(ys_s[j]) - base_y) * mm_per_px
-                        if cost < best_cost:
-                            best_cost = cost
+                    best_y = -1e9
+                    for j in range(lo_j, hi_j):
+                        if (xs_s[min(N - 1, j + 2)] - xs_s[max(0, j - 2)]) > 0.0 and ys_s[j] > best_y:
+                            best_y = float(ys_s[j])
                             best_j = j
-                    if best_j is not None and (best_j - prev_cut) >= 5 and (b - best_j) >= 5:
+                    if best_j is not None:
                         refined_splits.append(best_j)
-                        prev_cut = best_j
-            refined_splits.append(b)
-        splits = sorted(set(refined_splits))
+                        changed = True
+                refined_splits.append(b)
+            splits = sorted(set(refined_splits))
+            if not changed:
+                break
 
         if len(splits) <= 2:
             return [st]
