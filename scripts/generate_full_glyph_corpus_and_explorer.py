@@ -1233,7 +1233,7 @@ def generate_explorer_html(
                             <span>📖</span> Scientific Methodology, Calibration Protocols &amp; User Guide
                         </h2>
                         <p style="color:var(--text-muted); font-size:0.83rem; margin-top:4px; margin-bottom:0; line-height:1.4;">
-                            Reference guide: (1) Interface &amp; Commands, (2) Scientific Approach &amp; Manuscript Sources, (3) Generative Typewriter + Viterbi MDL Segmentation, (4) Bézier Silhouette Ductus Calibration, and (5) Live Diagnostics &amp; Corpus Statistics.
+                            Reference guide: (1) Interface &amp; Commands, (2) Scientific Approach &amp; Manuscript Sources, (3) Forger Word-Ductus-First Pipeline, (4) Metric &amp; Ductus Calibration, and (5) Live Diagnostics &amp; Corpus Statistics.
                         </p>
                     </div>
                 </div>
@@ -1242,7 +1242,7 @@ def generate_explorer_html(
                 <div class="methodology-subtabs">
                     <button id="btn-subtab-commands" class="tab-btn active" onclick="setMethodologySubTab('commands')" title="User guide, 4-panel architecture, mouse interactions, and keyboard shortcuts">🖥️ 1. Interface &amp; Commands</button>
                     <button id="btn-subtab-approach" class="tab-btn" onclick="setMethodologySubTab('approach')" title="Word Decomposition vs Ductus Vectorization, Bounded Hysteresis, Natural vs InkBoost, and Manuscript Sources">🎯 2. Scientific Approach &amp; Sources</button>
-                    <button id="btn-subtab-paradigms" class="tab-btn" onclick="setMethodologySubTab('paradigms')" title="Closed-loop Generative Typewriter sprite dictionary + Viterbi MDL word segmentation">🧬 3. Generative Typewriter Segmentation</button>
+                    <button id="btn-subtab-paradigms" class="tab-btn" onclick="setMethodologySubTab('paradigms')" title="3-Stage Forger Word-Ductus-First pipeline &amp; anti-circularity firewall">🧬 3. Forger Pipeline</button>
                     <button id="btn-subtab-sources" class="tab-btn" onclick="setMethodologySubTab('sources')" title="Metric scale calibration, 40° Bezier silhouette fit & Euler-Bernoulli limits, BnF runtime priors, and Dual Alphabet clustering">📏 4. Ductus Calibration</button>
                     <button id="btn-subtab-results" class="tab-btn" onclick="setMethodologySubTab('results')" title="Live observed corpus counts and dynamically computed information-theoretic diagnostics">📊 5. Live Diagnostics &amp; Corpus Statistics</button>
                 </div>
@@ -1264,7 +1264,7 @@ def generate_explorer_html(
                             <div style="background:#090d16; border:1px solid #1e293b; border-radius:6px; padding:12px;">
                                 <div style="color:#f59e0b; font-weight:bold; font-size:0.85rem; margin-bottom:4px;">2. Manuscript Canvas (Center-Left)</div>
                                 <div style="color:var(--text-muted); font-size:0.77rem; line-height:1.5;">
-                                    High-resolution parchment viewport with pan &amp; zoom. Displays the converged <strong>Generative Typewriter + Viterbi MDL</strong> word-to-glyph segmentation with hole-punched glyph contours. Layer toggles: <code>🟣 Lines</code>, <code>📦 Word Boxes</code>, <code>🟡 Words</code>, and <code>🔵 Glyphs</code>. Display filter: <code>📷 Natural</code> vs. <code>✨ InkBoost</code> (visual canvas contrast boost only).
+                                    High-resolution parchment viewport with pan &amp; zoom. Displays the <strong>3-Stage Forger Word-Ductus-First</strong> pipeline: <code>1. Word Envelopes</code>, <code>2. Continuous Bézier Ductus</code>, and <code>3. Canonical Gxx Retro-Writing</code>. Layer toggles: <code>🟣 Lines</code>, <code>📦 Word Boxes</code>, <code>🟡 Words</code>, and <code>🔵 Glyphs</code>. Display filter: <code>📷 Natural</code> vs. <code>✨ InkBoost</code> (visual canvas contrast boost only).
                                 </div>
                             </div>
                             <div style="background:#090d16; border:1px solid #1e293b; border-radius:6px; padding:12px;">
@@ -1332,12 +1332,12 @@ def generate_explorer_html(
                         </p>
                         <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:12px; margin-bottom:14px;">
                             <div style="background:#0c1222; border:1px solid #38bdf8; border-radius:6px; padding:12px; font-size:0.78rem; line-height:1.55;">
-                                <strong style="color:#38bdf8;">Stage 1 — Closed-Loop Generative Typewriter + Viterbi MDL Segmentation:</strong><br>
-                                Extracts a disjoint binary ink mask from the <strong>Natural</strong> HD scan via metric Sauvola + <strong>Bounded 8-Connected Faint-Tail Hysteresis</strong> (with interior loop-hole protection) + <strong>MST-bridged ink envelope</strong>, then decodes the globally optimal letter sequence using a corpus-induced <code>24&times;24</code> visual sprite dictionary and Viterbi Minimum Description Length (MDL) dynamic programming.
+                                <strong style="color:#38bdf8;">Stage 1 — Clean Ink Field &amp; Folio-Agnostic Word Envelopes:</strong><br>
+                                Extracts clean disjoint word ink fields directly from the <strong>Natural</strong> HD scan: blue+green iron-gall luminance + morphological <strong>Black Top-Hat</strong> (~<code>1.1 mm</code>) stain/show-through removal on Voynich; automatic 90° upright redressment and <code>2&times;</code> bicubic upscaling on low-DPI (&lt; 9 px/mm) Seraphinianus plates.
                             </div>
                             <div style="background:#0c1222; border:1px solid #c084fc; border-radius:6px; padding:12px; font-size:0.78rem; line-height:1.55;">
-                                <strong style="color:#c084fc;">Stage 2 — Dual-Engine Ductus Extraction (Quill 40° Bézier Fit vs. Euler-Bernoulli):</strong><br>
-                                Given an isolated glyph mask (with interior holes punched out via <code>evenodd</code> clipping), reconstructs ordered pen trajectories <code>(y, x, width)</code> via <strong>Direct Calligraphic Bézier Silhouette Fitting (40° nib bevel)</strong> alongside the comparative <strong>Euler-Bernoulli Skeleton</strong> (1–4 strokes max in Voynich, 1 continuous ribbon in Seraphinianus).
+                                <strong style="color:#c084fc;">Stage 2 — Continuous Word-Ductus-First Extraction (Quill 40° vs. Cursive Ribbon):</strong><br>
+                                Traces ordered pen trajectories <code>(y, x, width)</code> directly on the whole word before letter slicing: <strong>40° beveled quill</strong> (1–4 strokes/letter, <code>0.65 mm</code> max nib) on Voynich; <strong>tangent-continuous Eulerian traversal</strong> with arc-length-proportional sampling on Seraphinianus, alongside the comparative <strong>Euler-Bernoulli</strong> skeleton.
                             </div>
                         </div>
 
@@ -1401,13 +1401,13 @@ def generate_explorer_html(
                     </div>
                 </div>
 
-                <!-- SUB-PANE 3: Generative Typewriter + Viterbi MDL Segmentation & Anti-Circularity -->
+                <!-- SUB-PANE 3: Word-Ductus-First Forger Pipeline & Anti-Circularity -->
                 <div id="methodology-pane-paradigms" class="methodology-pane" style="display:none;">
                     <div class="methodology-card">
-                        <h3>🧬 Closed-Loop Generative Typewriter + Viterbi MDL Word Segmentation</h3>
+                        <h3>🧬 Causal Word-Ductus-First ("Forger") Pipeline</h3>
                         <div style="background:#090d16; border:1px solid #1e293b; border-radius:6px; padding:12px; margin-top:8px; line-height:1.6; font-size:0.79rem;">
-                            <div><strong style="color:#10b981;">1. Bounded Hysteresis + Loop-Hole Protection:</strong> Every word mask is extracted via <code>binarize_word_crop_hysteresis</code> (<code>4.1 mm</code> Sauvola core + <code>0.45 mm</code> 8-connected halo) with explicit protection of interior closed holes (<code>core_holes</code>) so faint <em>déliés</em> tails are recovered outward without ever plugging <code>o/a/d</code> bowls. Isolated glyph cutouts punch out interior loop holes cleanly via <code>evenodd</code> polygon clipping.</div>
-                            <div style="margin-top:6px;"><strong style="color:#38bdf8;">2. Convergence Beyond Exploratory Models A / B / C:</strong> Earlier exploratory valley/PCA/consensus heuristics (<code>A / B / C</code>) have been retired in favor of the unified <strong>Generative Typewriter + Viterbi MDL</strong> engine (inspired by <em>The Learnable Typewriter</em>, Siglidis et al., ICDAR Best Paper), which combines visual glyph shape priors and topological loop invariants to achieve decisive accuracy gains while cutting pipeline runtime by ~3&times;.</div>
+                            <div><strong style="color:#10b981;">1. Clean Ink Support Without Parchment Noise:</strong> Voynich uses iron-gall blue+green luminance with a morphological <code>Black Top-Hat</code> filter (~<code>1.1 mm</code>) that strips broad parchment stains and verso show-through while keeping interior loop holes open. Seraphinianus automatically redresses sideways 90° plates and applies <code>2&times;</code> bicubic upscaling on low-DPI scans (&lt; 9 px/mm) so tight cursive <code>'e'</code> loops open naturally.</div>
+                            <div style="margin-top:6px;"><strong style="color:#38bdf8;">2. Single Converged Clean-Room Architecture:</strong> Earlier exploratory heuristics (<code>A / B / C</code>) and blurry <code>24&times;24</code> EM stamp overwrites have been retired in favor of a single clean-room pipeline: trace continuous word ductus first in physical millimeters, compose glyphs via physical touch &amp; gallows disentanglement, and induce emergent canonical archetypes (<code>G01..Gnn</code>) with <code>48&times;48</code> consensus medoids.</div>
                         </div>
 
                         <h3 style="margin-top:16px;">⚙️ The 3-Stage Closed-Loop Segmentation &amp; Derendering Pipeline</h3>
@@ -1484,14 +1484,14 @@ def generate_explorer_html(
                                     <td>Modern round monoline fineliner (<strong>strictly 1 continuous stroke</strong> per glyph in both Ribbon &amp; Euler-Bernoulli modes)</td>
                                 </tr>
                                 <tr>
-                                    <td><strong>Sauvola Window &amp; Bounded Hysteresis Halo</strong></td>
-                                    <td><code>4.1 mm</code> Sauvola window + 8-connected <code>0.45 mm</code> tail halo + MST envelope bridge</td>
-                                    <td>Metric Sauvola + <code>0.45 mm</code> 8-connected tail halo + 12-pass ridge extension</td>
+                                    <td><strong>Ink Pre-Processing &amp; Anti-Stain Filtering</strong></td>
+                                    <td>Iron-gall blue+green luminance + morphological <code>Black Top-Hat</code> (~<code>1.1 mm</code>) stain/show-through removal + interior bowl protection</td>
+                                    <td>Automatic 90° upright redressment + <code>2&times;</code> bicubic upscaling &amp; unsharp contrast on low-DPI (&lt; 9 px/mm) crops + word-gap splitting</td>
                                 </tr>
                                 <tr>
                                     <td><strong>Anti-Brownian Kinematics &amp; Scale Bands</strong></td>
-                                    <td>EDT nib-footprint extinction, spur pruning, <code>0.25 mm</code> RDP/Gaussian smoothing · Bands: <code>TINY (&le;1.3 mm)</code>, <code>CORE</code>, <code>TALL (&ge;2.6 mm)</code>, <code>WIDE (&ge;2.4 mm)</code></td>
-                                    <td>Monoline nib extinction, spur pruning, smooth inertia tracking · Scale bands scaled to <code>350 mm</code></td>
+                                    <td>EDT nib-footprint extinction, spur pruning, single C² smoothing pass (<code>0.65 mm</code> max nib) · Bands: <code>TINY (&le;1.3 mm)</code>, <code>CORE</code>, <code>TALL (&ge;2.6 mm)</code>, <code>WIDE (&ge;2.4 mm)</code></td>
+                                    <td>Tangent-continuous Hierholzer Eulerian traversal at crossings, arc-length-proportional sampling (no 140-pt cap) · Scale bands calibrated to <code>350 mm</code></td>
                                 </tr>
                                 <tr>
                                     <td><strong>Euler-Bernoulli Junction Calibration</strong></td>
@@ -1517,8 +1517,8 @@ def generate_explorer_html(
                                     <td>Computed across all active processed pages with zero hardcoded pixel thresholds.</td>
                                 </tr>
                                 <tr>
-                                    <td><strong style="color:#c084fc;">2. Partitioned Ward Clustering</strong></td>
-                                    <td>Glyphs partition strictly by topological loop count (<code>0L</code>, <code>1L</code>, <code>2+L</code>) and physical scale band (<code>TINY/CORE/TALL/WIDE</code>) before <code>AgglomerativeClustering(linkage="ward")</code>.</td>
+                                    <td><strong style="color:#c084fc;">2. Kneedle-Fisher Ward Clustering &amp; Consensus Medoids</strong></td>
+                                    <td>Glyphs stratify strictly by physical scale band (<code>TINY/CORE/TALL/WIDE</code>) with continuous signed winding &amp; soft loop closure (zero rigid <code>0L/1L</code> pixel-hole walls), then partition via parameter-free <strong>Kneedle-Fisher Ward clustering</strong> and select <code>48&times;48</code> consensus medoids.</td>
                                     <td>Synchronized live from processed pages on every rebuild. Cards display real observed counts plus the <strong>top 36 conformant instances sorted by ascending Euclidean distance to cluster medoid</strong> (interleaved across processed folios).</td>
                                 </tr>
                             </tbody>
@@ -1647,7 +1647,7 @@ def generate_explorer_html(
             const activeGlyphs = getPageGlyphs(page);
             const count = activeGlyphs.length;
             if (bannerText) {{
-                bannerText.innerHTML = `🧬 Word Segmentation: <strong style="color:#38bdf8;">Generative Typewriter + Viterbi MDL</strong> — <strong>${{count}}</strong> glyphs (40° Bézier Silhouette Fit + Euler-Bernoulli)`;
+                bannerText.innerHTML = `🧬 Word-Ductus-First Pipeline: <strong style="color:#38bdf8;">Forger Bézier (mm)</strong> — <strong>${{count}}</strong> glyphs (40° Quill / Cursive Ribbon + Euler-Bernoulli)`;
             }}
             if (bannerAction) {{
                 bannerAction.innerHTML = `<span style="color:#10b981;">✓ 100% Retro-Transcription &amp; Loop Hole Clipping active (${{page.page_id}})</span>`;
@@ -1872,8 +1872,8 @@ def generate_explorer_html(
                         </tr>
                         <tr>
                             <td><strong>Ductus Stroke Limits &amp; Partitions</strong></td>
-                            <td>1–4 strokes max · <code>0L/1L/2+L</code> &times; <code>TINY/CORE/TALL/WIDE</code> (@ 225 mm)</td>
-                            <td>Strictly 1 continuous stroke · <code>0L/1L/2+L</code> &times; <code>TINY/CORE/TALL/WIDE</code> (@ 350 mm)</td>
+                            <td>1–4 strokes max · Continuous winding &times; <code>TINY/CORE/TALL/WIDE</code> (@ 225 mm)</td>
+                            <td>1 continuous cursive ribbon · Continuous winding &times; <code>TINY/CORE/TALL/WIDE</code> (@ 350 mm)</td>
                         </tr>
                     </tbody>
                 </table>
@@ -4234,7 +4234,7 @@ def generate_explorer_html(
                         <div><strong>Quire / Order:</strong> ${{page.quire_id || 'Q01'}} · Singulion ${{page.singulion_id || 'S01'}}</div>
                         <div><strong>Total Lines:</strong> ${{page.lines ? page.lines.length : page.line_count}} baseline lines</div>
                         <div><strong>Lexical Words:</strong> ${{page.words ? page.words.length : page.word_count}} words (0 overlaps, disjoint partition)</div>
-                        <div><strong>Extracted Glyphs:</strong> ${{activeGlyphs.length}} (Generative Typewriter + Viterbi MDL)</div>
+                        <div><strong>Extracted Glyphs:</strong> ${{activeGlyphs.length}} (Forger Word-Ductus-First)</div>
                         <div><strong>Physical Folio Scale:</strong> <span style="color:#38bdf8; font-weight:600;">${{(page.image_width * mmPerPx).toFixed(1)}} × ${{folioPhysHeightMm.toFixed(1)}} mm</span></div>
                     </div>
                 </div>
