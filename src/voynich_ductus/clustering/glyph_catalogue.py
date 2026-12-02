@@ -1,270 +1,269 @@
 """
-Glyph Catalogue and Canonical Alphabet Induction Engine.
-Synthesizes unique canonical glyph archetypes from thousands of isolated glyph extractions,
-indexes all spatial instances (x, y coordinates across all pages),
-and cross-references each archetype against historical reference transliteration corpora (EVA, Currier, Serafini).
+Clean-Room Emergent Canonical Alphabet Induction (`glyph_catalogue.py`).
+
+Induces an objective canonical glyph alphabet (`G01..Gnn`) with zero blurry-stamp
+EM overwrites and zero dead code:
+  1. Joint feature space: physical metric scale (`mm`), continuous Bézier winding/closure,
+     crisp `10x10` fixed-mm Bézier canvas, kinematics, and 16-D PCA of DINOv2 embeddings.
+  2. Natural Ward-Fisher emergence (`target_alphabet_size=None`) with stationary dots
+     held in 1 unsplit stratum (`TINY_SCRIPT__TINY`) so all splits go to real letterforms.
+  3. Conservative crisp `40x40` duplicate-only merge (`IoU >= 0.78`), preserving DINOv2
+     cluster boundaries while merging true duplicates (dots, 345° open vs 360° closed 'o').
 """
 
-from typing import List, Dict, Any, Tuple, Optional
-from pathlib import Path
-import json
-import numpy as np
-from sklearn.cluster import AgglomerativeClustering
-from sklearn.metrics import pairwise_distances
+from __future__ import annotations
 
-from voynich_ductus.embeddings.geometric_features import GeometricFeatureExtractor
-from voynich_ductus.embeddings.stroke_autoencoder import StrokeLatentProjector
+import hashlib
+import heapq
+import json
+import math
+from pathlib import Path
+import pickle
+from typing import Any, Dict, List, Optional, Tuple
+
+import cv2
+import numpy as np
+from scipy.cluster.hierarchy import linkage
+from scipy.ndimage import binary_fill_holes
+from sklearn.cluster import AgglomerativeClustering
+from sklearn.decomposition import PCA
+from sklearn.metrics import pairwise_distances
+from sklearn.preprocessing import StandardScaler
+
 from voynich_ductus.clustering.corpus_matcher import CorpusCorrespondenceMatcher
-from voynich_ductus.vectorizer.comparative_vectorizers import DINOv2EmbeddingEngine
+from voynich_ductus.embeddings.geometric_features import GeometricFeatureExtractor
 from voynich_ductus.ingestion.metric_scale import MetricScaleCalibration
 
-class GlyphCatalogue:
-    """
-    Groups extracted individual glyphs into an objective, naturally emergent canonical alphabet
-    via unsupervised topological stratification, kinematic ductus features, and DINOv2 visual
-    embeddings (selected automatically via Fisher separation + Kneedle rate-distortion curvature,
-    with zero hardcoded target alphabet size).
-    """
 
-    def __init__(self, target_alphabet_size: Optional[int] = None, distance_threshold: Optional[float] = None):
+class GlyphCatalogue:
+    """Clean-room unsupervised canonical alphabet induction and catalogue builder."""
+
+    def __init__(
+        self,
+        target_alphabet_size: Optional[int] = None,
+        distance_threshold: Optional[float] = None,
+        min_cluster_size: int = 3,
+        max_samples: int = 36,
+    ):
         self.target_alphabet_size = target_alphabet_size
         self.distance_threshold = distance_threshold
+        self.min_cluster_size = int(min_cluster_size)
+        self.max_samples = int(max_samples)
         self.feature_extractor = GeometricFeatureExtractor()
-        self.projector = StrokeLatentProjector(latent_dim=8)
-        self.dinov2_engine = DINOv2EmbeddingEngine()
-        self._dino_patch_cache: Dict[bytes, np.ndarray] = {}
+        self.correspondence_matcher = CorpusCorrespondenceMatcher()
+        self._dino_cache: Dict[str, np.ndarray] = {}
+        self._dino_disk_loaded = False
+        self._dino_engine: Any = None
 
+    # ------------------------------------------------------------------
+    # Physical Topology & Crisp Bézier Helpers
+    # ------------------------------------------------------------------
     @staticmethod
     def count_glyph_loops(g: Dict[str, Any], stroke_key: str = "strokes") -> int:
-        """
-        Deterministically counts the exact number of closed topological loops (0, 1, 2+)
-        in a glyph using both its binary image mask (Euler holes) and stroke trajectory
-        self-intersections / closures.
-        """
-        from scipy.ndimage import binary_fill_holes, binary_closing, label as nd_label
-
-        # Estimate scan pixel density from metric height when available so grain pinholes on HD scans
-        # (~4 px = 0.02 mm^2 at 14 px/mm) are never mistaken for genuine scribal loops (>= 0.065 mm^2)
-        gw = max(4, int(round(float(g.get("width", 20)))))
-        gh = max(4, int(round(float(g.get("height", 20)))))
-        h_mm_val = float(g.get("height_mm", 0.0))
-        est_ppm = (gh / h_mm_val) if h_mm_val > 0.15 else 7.5
-        min_mask_hole_px = max(4, int(round(0.065 * (est_ppm ** 2))))
-        min_closed_hole_px = max(8, int(round(0.11 * (est_ppm ** 2))))
-        min_vec_hole_px = max(5, int(round(0.075 * (est_ppm ** 2))))
-
+        if "loop_count" in g and isinstance(g["loop_count"], (int, np.integer)):
+            return int(max(0, min(6, int(g["loop_count"]))))
+        hp = g.get("hole_polygons")
+        if isinstance(hp, list) and len(hp) > 0:
+            return int(min(6, len(hp)))
         strokes = g.get(stroke_key) or g.get("strokes", [])
+        loops = 0
+        for s in strokes:
+            pts = s.get("points", [])
+            if len(pts) < 6:
+                continue
+            ppm = float(s.get("px_per_mm", 10.0))
+            mm_per_px = 1.0 / max(1e-4, ppm)
+            arr = np.asarray([[float(p[0]), float(p[1])] for p in pts], dtype=np.float64) * mm_per_px
+            arc = float(np.sum(np.hypot(np.diff(arr[:, 0]), np.diff(arr[:, 1]))))
+            end_d = math.hypot(float(arr[0, 0] - arr[-1, 0]), float(arr[0, 1] - arr[-1, 1]))
+            if arc >= 1.35 and end_d <= 0.55:
+                loops += 1
+        return int(min(6, loops))
 
-        mask_loops = 0
-        g_mask = g.get("mask")
-        has_live_mask = (g_mask is not None and isinstance(g_mask, np.ndarray) and g_mask.size >= 16)
-        pre_loops = -1 if has_live_mask else int(g.get("loop_count", -1))
+    @classmethod
+    def classify_glyph_topology(
+        cls,
+        g: Dict[str, Any],
+        scale_calib: Optional[MetricScaleCalibration] = None,
+        stroke_key: str = "strokes",
+    ) -> str:
+        if scale_calib is None:
+            scale_calib = MetricScaleCalibration(manuscript_type="voynich")
+        h_mm = float(g.get("height_mm", 0.0)) or scale_calib.px_to_mm(float(g.get("height", 20)))
+        w_mm = float(g.get("width_mm", 0.0)) or scale_calib.px_to_mm(float(g.get("width", 20)))
+        area_mm2 = float(g.get("area_mm2", 0.0)) or (h_mm * w_mm)
+        sts = g.get(stroke_key) or g.get("strokes", [])
 
-        if has_live_mask:
-            bin_m = (g_mask > 0).astype(bool)
-            padded = np.pad(bin_m, 3, mode="constant", constant_values=False)
-            filled = binary_fill_holes(padded)
-            holes = filled & (~padded)
-            labeled_h, n_h = nd_label(holes)
-            for h_id in range(1, n_h + 1):
-                if int(np.sum(labeled_h == h_id)) >= min_mask_hole_px:
-                    mask_loops += 1
-            if mask_loops == 0:
-                # Bridge 1px quantization gap in scan binarization
-                closed_m = binary_closing(padded, structure=np.ones((2, 2), dtype=bool))
-                filled_c = binary_fill_holes(closed_m)
-                holes_c = filled_c & (~closed_m)
-                labeled_hc, n_hc = nd_label(holes_c)
-                for h_id in range(1, n_hc + 1):
-                    if int(np.sum(labeled_hc == h_id)) >= min_closed_hole_px:
-                        mask_loops += 1
-
-        # Also check rasterized strokes & trajectory self-crossings
-        vec_loops = 0
-        if strokes:
-            canvas = np.zeros((gh + 8, gw + 8), dtype=np.uint8)
-            all_pts = []
-            for s in strokes:
-                pts = s.get("points", [])
-                all_pts.extend(pts)
-                if len(pts) >= 2:
-                    for k in range(len(pts) - 1):
-                        y0, x0 = int(round(pts[k][0])) + 4, int(round(pts[k][1])) + 4
-                        y1, x1 = int(round(pts[k + 1][0])) + 4, int(round(pts[k + 1][1])) + 4
-                        y0 = max(0, min(gh + 7, y0))
-                        x0 = max(0, min(gw + 7, x0))
-                        y1 = max(0, min(gh + 7, y1))
-                        x1 = max(0, min(gw + 7, x1))
-                        # Bresenham-like thick segment on canvas
-                        n_steps = max(2, int(max(abs(y1 - y0), abs(x1 - x0))) + 1)
-                        ys = np.linspace(y0, y1, n_steps).astype(int)
-                        xs = np.linspace(x0, x1, n_steps).astype(int)
-                        canvas[ys, xs] = 1
-                        canvas[np.clip(ys + 1, 0, gh + 7), xs] = 1
-                        canvas[ys, np.clip(xs + 1, 0, gw + 7)] = 1
-
-            filled_v = binary_fill_holes(canvas > 0)
-            holes_v = filled_v & (~(canvas > 0))
-            labeled_v, n_v = nd_label(holes_v)
-            for h_id in range(1, n_v + 1):
-                if int(np.sum(labeled_v == h_id)) >= min_vec_hole_px:
-                    vec_loops += 1
-
-            # Check explicit trajectory self-intersection along longest stroke
-            longest_s = max(strokes, key=lambda s: len(s.get("points", [])))
-            l_pts = longest_s.get("points", [])
-            if len(l_pts) >= 8 and vec_loops == 0:
-                pts_xy = np.array([[float(p[0]), float(p[1])] for p in l_pts], dtype=np.float32)
-                seg_lens = np.linalg.norm(np.diff(pts_xy, axis=0), axis=1)
-                cum_s = np.concatenate([[0.0], np.cumsum(seg_lens)])
-                if cum_s[-1] >= 2.25 * est_ppm:
-                    p0, pend = pts_xy[0], pts_xy[-1]
-                    if float(np.linalg.norm(p0 - pend)) <= 0.68 * est_ppm:
-                        vec_loops = max(vec_loops, 1)
-
-        total_loops = max(pre_loops if pre_loops >= 0 else 0, mask_loops, vec_loops)
-        g["loop_count"] = int(total_loops)
-        return int(total_loops)
+        if max(h_mm, w_mm) >= scale_calib.MACRO_DRAWING_MIN_HEIGHT_MM or area_mm2 >= scale_calib.MACRO_DRAWING_MIN_AREA_MM2:
+            return "DRAWING_DEBRIS"
+        is_dot = bool(g.get("is_dot", False)) or (bool(sts) and all(len(s.get("points", [])) <= 1 for s in sts))
+        if is_dot or max(h_mm, w_mm) <= scale_calib.TINY_MAX_HEIGHT_MM:
+            return "TINY_SCRIPT__TINY"
+        if h_mm >= scale_calib.TALL_GALLOWS_MIN_HEIGHT_MM and h_mm >= 1.15 * w_mm:
+            return "TALL_GALLOWS__TALL"
+        if w_mm >= scale_calib.WIDE_BENCH_MIN_WIDTH_MM and w_mm >= 1.25 * h_mm:
+            return "WIDE_LIGATURE__WIDE"
+        return "CORE_SCRIPT__CORE"
 
     @staticmethod
-    def extract_canonical_strokes_mm(g: Dict[str, Any], stroke_key: str = "strokes") -> List[List[List[float]]]:
-        """
-        Converts a glyph's `(y_px, x_px, w_px)` strokes into centered physical millimeter
-        trajectories `[[dy_mm, dx_mm, w_mm], ...]` relative to its bounding-box midpoint `(gh/2, gw/2)`.
-        Used both for scale-invariant generative Bézier IoU gating and for Full-Page Forger Retro-Writing!
-        """
+    def extract_canonical_strokes_mm(
+        g: Dict[str, Any],
+        stroke_key: str = "strokes",
+    ) -> List[List[List[float]]]:
         strokes = g.get(stroke_key) or g.get("strokes", [])
-        if not strokes:
+        all_pts = [p for s in strokes for p in s.get("points", [])]
+        if not all_pts:
             return []
-        gh = max(1.0, float(g.get("height", 20)))
-        gw = max(1.0, float(g.get("width", 20)))
+        ys = [float(p[0]) for p in all_pts]
+        xs = [float(p[1]) for p in all_pts]
+        cy_px, cx_px = 0.5 * (min(ys) + max(ys)), 0.5 * (min(xs) + max(xs))
         h_mm = float(g.get("height_mm", 0.0))
-        s0_ppm = float(strokes[0].get("px_per_mm", 0.0)) if isinstance(strokes[0], dict) else 0.0
-        ppm = s0_ppm if s0_ppm > 0.5 else ((gh / h_mm) if h_mm > 0.1 else 10.0)
+        h_px = float(g.get("height", 0.0))
+        ppm = (h_px / h_mm) if (h_mm > 0.1 and h_px > 1.0) else float(strokes[0].get("px_per_mm", 10.0))
         mm_per_px = 1.0 / max(1e-4, ppm)
-        cy_px, cx_px = 0.5 * gh, 0.5 * gw
-
-        out_strokes: List[List[List[float]]] = []
+        out = []
         for s in strokes:
             pts = s.get("points", [])
             if not pts:
                 continue
-            s_mm = [
+            out.append([
                 [
                     round((float(p[0]) - cy_px) * mm_per_px, 3),
                     round((float(p[1]) - cx_px) * mm_per_px, 3),
                     round(max(0.14, (float(p[2]) if len(p) > 2 else 0.42 * ppm) * mm_per_px), 3),
                 ]
                 for p in pts
-            ]
-            out_strokes.append(s_mm)
-        return out_strokes
+            ])
+        return out
 
     @staticmethod
     def render_bezier_mm_canvas(
         strokes_mm: List[List[List[float]]],
-        canvas_dim: int = 24,
+        canvas_dim: int = 40,
         window_mm: Optional[float] = 5.2,
     ) -> np.ndarray:
-        """
-        Renders centered millimeter Bézier strokes onto a continuous anti-aliased `[0, 1]` ink canvas.
-        - If `window_mm` is given, uses a fixed physical millimeter viewport (`[-window_mm/2, +window_mm/2]`).
-        - If `window_mm is None`, normalizes scale (preserving aspect ratio) to fill 82% of `canvas_dim`.
-        """
-        import cv2
+        """Crisp anti-aliased `[0, 1]` Bézier canvas (light sigma=0.35 tolerance)."""
         canvas = np.zeros((canvas_dim, canvas_dim), dtype=np.float32)
         if not strokes_mm:
             return canvas
-
         if window_mm is None:
             all_y = [p[0] for st in strokes_mm for p in st]
             all_x = [p[1] for st in strokes_mm for p in st]
             if not all_y:
                 return canvas
-            span = max(0.65, max(max(all_y) - min(all_y), max(all_x) - min(all_x)) + 0.55)
-            eff_win_mm = span / 0.82
+            eff_win = max(0.65, max(max(all_y) - min(all_y), max(all_x) - min(all_x)) + 0.55) / 0.82
         else:
-            eff_win_mm = max(1.0, float(window_mm))
-
-        px_per_mm = float(canvas_dim) / eff_win_mm
-        half_c = 0.5 * float(canvas_dim)
-
+            eff_win = max(1.0, float(window_mm))
+        px_per_mm = float(canvas_dim) / eff_win
+        half = 0.5 * float(canvas_dim)
         for st in strokes_mm:
             if len(st) == 1:
-                py = int(round(half_c + st[0][0] * px_per_mm))
-                px = int(round(half_c + st[0][1] * px_per_mm))
-                rad = max(1, int(round(0.5 * st[0][2] * px_per_mm)))
-                cv2.circle(canvas, (px, py), rad, 1.0, -1, lineType=cv2.LINE_AA)
+                cv2.circle(canvas, (int(round(half + st[0][1] * px_per_mm)), int(round(half + st[0][0] * px_per_mm))), max(1, int(round(0.5 * st[0][2] * px_per_mm))), 1.0, -1, cv2.LINE_AA)
             elif len(st) >= 2:
                 for k in range(len(st) - 1):
                     p0, p1 = st[k], st[k + 1]
-                    y0 = int(round(half_c + p0[0] * px_per_mm))
-                    x0 = int(round(half_c + p0[1] * px_per_mm))
-                    y1 = int(round(half_c + p1[0] * px_per_mm))
-                    x1 = int(round(half_c + p1[1] * px_per_mm))
                     th = max(1, int(round(0.5 * (p0[2] + p1[2]) * px_per_mm)))
-                    cv2.line(canvas, (x0, y0), (x1, y1), 1.0, th, lineType=cv2.LINE_AA)
-
+                    cv2.line(canvas, (int(round(half + p0[1] * px_per_mm)), int(round(half + p0[0] * px_per_mm))), (int(round(half + p1[1] * px_per_mm)), int(round(half + p1[0] * px_per_mm))), 1.0, th, cv2.LINE_AA)
         canvas = cv2.GaussianBlur(np.clip(canvas, 0.0, 1.0), (3, 3), 0.35)
         mx = float(np.max(canvas))
-        if mx > 1e-4:
-            canvas = canvas / mx
-        return canvas
+        return (canvas / mx) if mx > 1e-4 else canvas
 
     @staticmethod
     def _soft_canvas_iou(ca: np.ndarray, cb: np.ndarray) -> float:
-        inter = float(np.sum(np.minimum(ca, cb)))
-        union = float(np.sum(np.maximum(ca, cb)))
-        return inter / union if union > 1e-5 else 0.0
+        u = float(np.sum(np.maximum(ca, cb)))
+        return float(np.sum(np.minimum(ca, cb))) / u if u > 1e-5 else 0.0
 
     @staticmethod
     def _continuous_bezier_winding_and_closure(strokes_mm: List[List[List[float]]]) -> Tuple[float, float, float]:
-        """
-        Computes continuous, threshold-free Bézier loop descriptors across a glyph's strokes:
-          - `soft_closure in [0, 1.5]`: smooth closure weight (so a 345° open 'o' scores ~0.82 vs 0.96 for 360° 'o')
-          - `signed_winding`: net CCW/CW revolutions `sum(dtheta) / (2*pi)`
-          - `abs_turning`: total curvature revolutions `sum(|dtheta|) / (2*pi)`
-        """
-        import math
-        soft_closure = 0.0
-        signed_winding = 0.0
-        abs_turning = 0.0
+        soft_closure, signed_winding, abs_turning = 0.0, 0.0, 0.0
         for st in strokes_mm:
             if len(st) < 3:
                 continue
-            pts = np.array([[p[0], p[1]] for p in st], dtype=np.float64)
+            pts = np.asarray([[p[0], p[1]] for p in st], dtype=np.float64)
             ds = np.hypot(np.diff(pts[:, 0]), np.diff(pts[:, 1]))
             arc = float(np.sum(ds))
             if arc < 0.35:
                 continue
             valid = ds > 1e-4
-            dy = np.diff(pts[:, 0])[valid]
-            dx = np.diff(pts[:, 1])[valid]
-            ang = np.arctan2(-dy, dx)
+            ang = np.arctan2(-np.diff(pts[:, 0])[valid], np.diff(pts[:, 1])[valid])
             if len(ang) >= 2:
                 da = (np.diff(ang) + np.pi) % (2.0 * np.pi) - np.pi
                 sw = float(np.sum(da) / (2.0 * np.pi))
                 at = float(np.sum(np.abs(da)) / (2.0 * np.pi))
                 signed_winding += sw
                 abs_turning += at
-                end_d = float(math.hypot(pts[0, 0] - pts[-1, 0], pts[0, 1] - pts[-1, 1]))
+                end_d = math.hypot(float(pts[0, 0] - pts[-1, 0]), float(pts[0, 1] - pts[-1, 1]))
                 if at >= 0.55 and arc >= 1.25:
                     soft_closure += min(1.0, at / 0.88) * math.exp(-end_d / 0.55)
         return min(1.6, soft_closure), signed_winding, abs_turning
 
-    def extract_glyph_features(self, glyphs: List[Dict[str, Any]], stroke_key: str = "strokes") -> np.ndarray:
-        """
-        Extracts hybrid topological + 2D image morphological + deep visual (DINOv2)
-        descriptors for 100% of glyphs (zero truncation). Applies StandardScaler
-        normalization first and THEN weights paleographic subspaces so loops, physical
-        scale, ductus kinematics, and 16-D DINOv2 embeddings are never drowned out by
-        raw 8x8 grid pixel counts.
-        """
-        from sklearn.preprocessing import StandardScaler
-        from scipy.ndimage import binary_fill_holes
+    # ------------------------------------------------------------------
+    # Joint DINOv2 + Crisp Bézier + Physical Scale Feature Extraction
+    # ------------------------------------------------------------------
+    def _compute_dinov2_pca(self, mini_patches: List[np.ndarray], n_components: int = 16) -> np.ndarray:
+        n = len(mini_patches)
+        if n == 0:
+            return np.zeros((0, n_components), dtype=np.float32)
 
-        mini_patches = []
-        precomputed_partials = []
+        cache_path = Path("data/intermediate/dinov2_patch_cache.pkl")
+        if not self._dino_disk_loaded:
+            self._dino_disk_loaded = True
+            if cache_path.exists():
+                try:
+                    with open(cache_path, "rb") as f:
+                        self._dino_cache = pickle.load(f)
+                except Exception:
+                    self._dino_cache = {}
+
+        hashes = [hashlib.sha1(p.tobytes()).hexdigest() for p in mini_patches]
+        missing = [(i, hashes[i], mini_patches[i]) for i in range(n) if hashes[i] not in self._dino_cache]
+        if missing:
+            try:
+                if self._dino_engine is None:
+                    from voynich_ductus.vectorizer.comparative_vectorizers import DINOv2EmbeddingEngine
+                    self._dino_engine = DINOv2EmbeddingEngine()
+                uniq: Dict[str, np.ndarray] = {}
+                for _, h_k, mp in missing:
+                    if h_k not in uniq:
+                        uniq[h_k] = mp
+                keys_u = list(uniq.keys())
+                imgs_u = [cv2.cvtColor(uniq[k], cv2.COLOR_GRAY2RGB) for k in keys_u]
+                embs_u = self._dino_engine.extract_batch(imgs_u)
+                for k, e in zip(keys_u, embs_u):
+                    self._dino_cache[k] = np.asarray(e, dtype=np.float32)
+                try:
+                    cache_path.parent.mkdir(parents=True, exist_ok=True)
+                    with open(cache_path, "wb") as f:
+                        pickle.dump(self._dino_cache, f)
+                except Exception:
+                    pass
+            except Exception:
+                return np.zeros((n, n_components), dtype=np.float32)
+
+        if not all(h in self._dino_cache for h in hashes):
+            return np.zeros((n, n_components), dtype=np.float32)
+
+        raw = np.vstack([self._dino_cache[h] for h in hashes]).astype(np.float32)
+        if n < 4:
+            out = np.zeros((n, n_components), dtype=np.float32)
+            c = min(n_components, raw.shape[1])
+            out[:, :c] = raw[:, :c]
+            return out
+        k_pca = min(n_components, n - 1, raw.shape[1])
+        proj = PCA(n_components=k_pca, random_state=42).fit_transform(raw)
+        norms = np.maximum(1e-6, np.linalg.norm(proj, axis=1, keepdims=True))
+        proj = proj / norms
+        if k_pca < n_components:
+            pad = np.zeros((n, n_components - k_pca), dtype=np.float32)
+            proj = np.hstack([proj, pad])
+        return proj.astype(np.float32)
+
+    def extract_glyph_features(self, glyphs: List[Dict[str, Any]], stroke_key: str = "strokes") -> np.ndarray:
+        if not glyphs:
+            return np.zeros((0, 1), dtype=np.float32)
+
+        mini_patches: List[np.ndarray] = []
+        partials: List[List[float]] = []
         patch_dim = 32
 
         for g in glyphs:
@@ -272,468 +271,168 @@ class GlyphCatalogue:
             gw = max(1.0, float(g.get("width", 20)))
             gh = max(1.0, float(g.get("height", 20)))
             area = float(g.get("area", gw * gh))
-            stroke_count = float(len(strokes)) if strokes else 1.0
-
-            aspect = float(np.log(gw / gh))
-            fill_factor = float(g.get("fill_factor", area / max(1.0, gw * gh)))
-            loops = float(self.count_glyph_loops(g, stroke_key=stroke_key))
-            # Prefer physical metric scale (mm) when available so scan resolution stays invariant
             h_mm = float(g.get("height_mm", 0.0))
             w_mm = float(g.get("width_mm", 0.0))
             a_mm2 = float(g.get("area_mm2", 0.0))
-            log_h = float(np.log(max(0.2, h_mm if h_mm > 0 else gh)))
-            log_w = float(np.log(max(0.2, w_mm if w_mm > 0 else gw)))
-            log_area = float(np.log(max(0.05, a_mm2 if a_mm2 > 0 else area)))
+            log_h = math.log(max(0.2, h_mm if h_mm > 0 else gh))
+            log_w = math.log(max(0.2, w_mm if w_mm > 0 else gw))
+            log_area = math.log(max(0.05, a_mm2 if a_mm2 > 0 else area))
+            aspect = math.log(gw / gh)
+            fill = float(g.get("fill_factor", area / max(1.0, gw * gh)))
 
-            all_pts = []
-            for s in strokes:
-                all_pts.extend(s.get("points", []))
-
-            # Build normalized 32x32 image patch (preserving aspect ratio in 28x28 inner box)
-            mini_patch = np.zeros((patch_dim, patch_dim), dtype=np.uint8)
-            g_mask = g.get("mask")
-            if g_mask is not None and isinstance(g_mask, np.ndarray) and g_mask.size >= 4:
-                mh, mw = g_mask.shape[:2]
-                scale = min(26.0 / max(1, mh), 26.0 / max(1, mw))
-                nh = max(2, min(28, int(round(mh * scale))))
-                nw = max(2, min(28, int(round(mw * scale))))
-                # Nearest-neighbor / area resize using numpy indexing
-                ry = np.linspace(0, mh - 1, nh).astype(int)
-                rx = np.linspace(0, mw - 1, nw).astype(int)
-                resized = (g_mask[np.ix_(ry, rx)] > 0).astype(np.uint8) * 255
-                y_off = (patch_dim - nh) // 2
-                x_off = (patch_dim - nw) // 2
-                mini_patch[y_off:y_off + nh, x_off:x_off + nw] = resized
-            elif all_pts:
-                pts_arr = np.array([[p[0], p[1]] for p in all_pts], dtype=np.float32)
-                min_y, min_x = np.min(pts_arr, axis=0)
-                max_y, max_x = np.max(pts_arr, axis=0)
-                span_h = max(1.0, max_y - min_y)
-                span_w = max(1.0, max_x - min_x)
-                scale = min(26.0 / span_h, 26.0 / span_w)
-                nh = max(2, min(28, int(round(span_h * scale))))
-                nw = max(2, min(28, int(round(span_w * scale))))
-                y_off = (patch_dim - nh) // 2
-                x_off = (patch_dim - nw) // 2
-                for s in strokes:
-                    s_pts = s.get("points", [])
-                    for k in range(len(s_pts)):
-                        y0 = int(round((s_pts[k][0] - min_y) * scale)) + y_off
-                        x0 = int(round((s_pts[k][1] - min_x) * scale)) + x_off
-                        y0 = max(0, min(patch_dim - 1, y0))
-                        x0 = max(0, min(patch_dim - 1, x0))
-                        mini_patch[y0, x0] = 255
-                        if k + 1 < len(s_pts):
-                            y1 = int(round((s_pts[k + 1][0] - min_y) * scale)) + y_off
-                            x1 = int(round((s_pts[k + 1][1] - min_x) * scale)) + x_off
-                            y1 = max(0, min(patch_dim - 1, y1))
-                            x1 = max(0, min(patch_dim - 1, x1))
-                            n_st = max(2, max(abs(y1 - y0), abs(x1 - x0)) + 1)
-                            ys = np.linspace(y0, y1, n_st).astype(int)
-                            xs = np.linspace(x0, x1, n_st).astype(int)
-                            mini_patch[ys, xs] = 255
-                            mini_patch[np.clip(ys + 1, 0, patch_dim - 1), xs] = 255
-
-            mini_patches.append(mini_patch)
-
-            if not all_pts and np.sum(mini_patch) == 0:
-                precomputed_partials.append(None)
-                continue
-
-            # 1. Image Morphology: 8x8 Spatial Density Grid (64 features) from mini_patch
-            patch_norm = (mini_patch > 0).astype(np.float32)
-            grid_8x8 = patch_norm.reshape(8, 4, 8, 4).mean(axis=(1, 3)).flatten()
-
-            # 2. Horizontal & Vertical Projection Profiles (8 + 8 = 16 features)
-            h_proj = patch_norm.reshape(8, 4, patch_dim).mean(axis=(1, 2))
-            v_proj = patch_norm.reshape(patch_dim, 8, 4).mean(axis=(0, 2))
-
-            # 3. Enclosed hole area ratio on mini_patch
-            filled_p = binary_fill_holes(patch_norm > 0.5)
-            holes_p = filled_p & (~(patch_norm > 0.5))
-            hole_ratio = float(np.sum(holes_p)) / float(max(1, np.sum(filled_p)))
-
-            # 4. Continuous Bézier Winding & Fixed-MM Generative Canvas (Forger Stage 4)
             strokes_mm = self.extract_canonical_strokes_mm(g, stroke_key=stroke_key)
-            soft_closure, signed_winding, abs_turning = self._continuous_bezier_winding_and_closure(strokes_mm)
-            c_type_g = str(g.get("corpus_type", "")) or ("seraphinianus" if "serafini" in str(g.get("page_id", "")) else "voynich")
-            win_mm_g = 7.4 if c_type_g == "seraphinianus" else 5.0
-            bezier_10x10 = self.render_bezier_mm_canvas(strokes_mm, canvas_dim=10, window_mm=win_mm_g).flatten()
+            soft_cl, swind, aturn = self._continuous_bezier_winding_and_closure(strokes_mm)
+            is_s = ("serafini" in str(g.get("page_id", ""))) or (str(g.get("corpus_type", "")) == "seraphinianus")
+            bez_10 = self.render_bezier_mm_canvas(strokes_mm, canvas_dim=10, window_mm=(7.4 if is_s else 5.0)).ravel()
 
-            # 5. First-class Kinematic Ductus features (stroke count, entry/exit tangents, tortuosity, orientation histogram, plein/délié width variance)
+            # Build normalized 32x32 patch for DINOv2 & 8x8 spatial density
+            mp = np.zeros((patch_dim, patch_dim), dtype=np.uint8)
+            g_mask = g.get("mask")
+            if isinstance(g_mask, np.ndarray) and g_mask.size >= 4:
+                mh, mw = g_mask.shape[:2]
+                sc = min(26.0 / max(1, mh), 26.0 / max(1, mw))
+                nh, nw = max(2, min(28, int(round(mh * sc)))), max(2, min(28, int(round(mw * sc))))
+                res = (g_mask[np.ix_(np.linspace(0, mh - 1, nh).astype(int), np.linspace(0, mw - 1, nw).astype(int))] > 0).astype(np.uint8) * 255
+                mp[(patch_dim - nh) // 2:(patch_dim - nh) // 2 + nh, (patch_dim - nw) // 2:(patch_dim - nw) // 2 + nw] = res
+            else:
+                mp = (self.render_bezier_mm_canvas(strokes_mm, canvas_dim=patch_dim, window_mm=None) * 255.0).astype(np.uint8)
+            mini_patches.append(mp)
+
+            pnorm = (mp > 64).astype(np.float32)
+            grid_8 = pnorm.reshape(8, 4, 8, 4).mean(axis=(1, 3)).ravel()
+            filled_p = binary_fill_holes(pnorm > 0.5)
+            hole_ratio = float(np.sum(filled_p & (~(pnorm > 0.5)))) / float(max(1, np.sum(filled_p)))
+
             if strokes:
-                entry_s = strokes[0].get("points", [])
-                exit_s = strokes[-1].get("points", [])
-                if len(entry_s) >= 2:
-                    entry_angle = float(np.arctan2(entry_s[1][0] - entry_s[0][0], entry_s[1][1] - entry_s[0][1]))
-                else:
-                    entry_angle = 0.0
-                if len(exit_s) >= 2:
-                    exit_angle = float(np.arctan2(exit_s[-1][0] - exit_s[-2][0], exit_s[-1][1] - exit_s[-2][1]))
-                else:
-                    exit_angle = 0.0
                 s_feats = self.feature_extractor.extract_batch(strokes)
-                mean_f = np.mean(s_feats, axis=0) if len(s_feats) > 0 else np.zeros(16, dtype=np.float32)
+                mf = np.mean(s_feats, axis=0) if len(s_feats) > 0 else np.zeros(16, dtype=np.float32)
             else:
-                entry_angle = 0.0
-                exit_angle = 0.0
-                mean_f = np.zeros(16, dtype=np.float32)
+                mf = np.zeros(16, dtype=np.float32)
 
-            partial_vec = [
-                soft_closure,              # [0] Continuous soft Bézier closure (345° 'o' ~= 360° 'o')
-                signed_winding,            # [1] Signed CCW/CW winding revolutions
-                abs_turning,               # [2] Total continuous curvature turning
-                log_h,                     # [3] Physical height scale invariant
-                log_w,                     # [4] Physical width scale invariant
-                log_area,                  # [5] Physical area scale invariant
-                hole_ratio,                # [6] Soft interior cavity ratio
-                aspect,                    # [7] Log aspect ratio (tall vs core vs wide)
-                fill_factor,               # [8] Ink density
-                stroke_count,              # [9] Kinematic pen-lift count
-                np.sin(entry_angle),       # [10] Pen touchdown entry tangent sin
-                np.cos(entry_angle),       # [11] Pen touchdown entry tangent cos
-                np.sin(exit_angle),        # [12] Pen-lift exit tangent sin
-                np.cos(exit_angle),        # [13] Pen-lift exit tangent cos
-                float(mean_f[0]),          # [14] Log kinematic arc length
-                float(mean_f[2]),          # [15] Stroke tortuosity / bending curvature
-                float(mean_f[7]),          # [16] Mean nib thickness (plein/délié)
-                float(mean_f[8]),          # [17] Nib thickness variance (bevel contrast)
-                float(mean_f[11]),         # [18] Orientation histogram bin 1
-                float(mean_f[12]),         # [19] Orientation histogram bin 2
-                float(mean_f[13]),         # [20] Orientation histogram bin 3
-                float(mean_f[14]),         # [21] Orientation histogram bin 4
-                float(mean_f[15]),         # [22] Orientation histogram bin 5
+            vec = [
+                soft_cl, swind, aturn, log_h, log_w, log_area, hole_ratio, aspect, fill, float(len(strokes)),
+                float(mf[0]), float(mf[2]), float(mf[7]), float(mf[8]),
+                float(mf[11]), float(mf[12]), float(mf[13]), float(mf[14]), float(mf[15]),
             ]
-            partial_vec.extend(bezier_10x10.tolist())
-            partial_vec.extend(grid_8x8.tolist())
-            partial_vec.extend(h_proj.tolist())
-            partial_vec.extend(v_proj.tolist())
-            precomputed_partials.append(partial_vec)
+            vec.extend(bez_10.tolist())
+            vec.extend(grid_8.tolist())
+            partials.append(vec)
 
-        # Full DINOv2 batch inference with exact SHA-1 pixel-hash deduplication + persistent disk cache
-        # Project the 384/768-D DINOv2 ViT embeddings down to their top 16 principal components (PCA)
-        import hashlib
-        import pickle
-        cache_path = Path("data/intermediate/dinov2_patch_cache.pkl")
-        if not getattr(self, "_dino_disk_loaded", False):
-            self._dino_disk_loaded = True
-            if cache_path.exists():
-                try:
-                    with open(cache_path, "rb") as f_dc:
-                        loaded_dc = pickle.load(f_dc)
-                    if isinstance(loaded_dc, dict):
-                        self._dino_patch_cache.update(loaded_dc)
-                except Exception:
-                    pass
+        X_base = np.asarray(partials, dtype=np.float32)
+        X_dino = self._compute_dinov2_pca(mini_patches, n_components=16)
+        X_raw = np.hstack([X_base, X_dino])
+        X_raw = np.nan_to_num(X_raw, nan=0.0, posinf=0.0, neginf=0.0)
+        X_scaled = StandardScaler().fit_transform(X_raw).astype(np.float32)
 
-        patch_keys = [hashlib.sha1(p.tobytes()).digest() for p in mini_patches]
-        missing_idx = [i for i, k in enumerate(patch_keys) if k not in self._dino_patch_cache]
-        runtime_distilled: Dict[bytes, np.ndarray] = {}
-        has_cuda = False
-        try:
-            import torch
-            has_cuda = bool(torch.cuda.is_available())
-        except Exception:
-            pass
-        max_vit_cap = 3500 if has_cuda else 320
-        if missing_idx:
-            # Deduplicate identical missing patches before running ViT forward passes
-            unique_missing = {}
-            for i in missing_idx:
-                k = patch_keys[i]
-                if k not in unique_missing:
-                    unique_missing[k] = mini_patches[i]
-            u_keys = list(unique_missing.keys())
-            u_patches = list(unique_missing.values())
-            if len(u_keys) <= max_vit_cap:
-                u_embs = self.dinov2_engine.extract_batch_embeddings(u_patches, batch_size=128)
-                for k, emb in zip(u_keys, u_embs):
-                    self._dino_patch_cache[k] = np.asarray(emb, dtype=np.float32)
-            else:
-                # Stratified ViT inference on max_vit_cap exemplars + Ridge distillation on CPU for full-codex scale
-                from sklearn.linear_model import Ridge
-                step_u = max(1, len(u_keys) // max_vit_cap)
-                sel_pos = list(range(0, len(u_keys), step_u))[:max_vit_cap]
-                sel_set = set(sel_pos)
-                sel_keys = [u_keys[j] for j in sel_pos]
-                sel_patches = [u_patches[j] for j in sel_pos]
-                sel_embs = np.asarray(self.dinov2_engine.extract_batch_embeddings(sel_patches, batch_size=128), dtype=np.float32)
-                for k, emb in zip(sel_keys, sel_embs):
-                    self._dino_patch_cache[k] = emb
+        # Clean post-scaler subspace weights (kinematics + scale + crisp Bézier + DINOv2)
+        weights = np.ones(X_scaled.shape[1], dtype=np.float32)
+        weights[0:3] = 2.2     # continuous winding & soft closure
+        weights[3:6] = 2.4     # physical mm scale (log_h, log_w, log_area)
+        weights[6:10] = 1.4    # hole_ratio, aspect, fill, stroke_count
+        weights[19:119] = 0.65 # 10x10 fixed-mm Bézier canvas
+        weights[119:183] = 0.35 # 8x8 density grid
+        weights[183:] = 1.85   # 16-D DINOv2 visual embeddings
+        return X_scaled * weights[None, :]
 
-                def _patch_to_16x16(arr_list: List[np.ndarray]) -> np.ndarray:
-                    stacked = np.asarray(arr_list, dtype=np.float32) / 255.0
-                    return stacked.reshape(len(arr_list), 16, 2, 16, 2).mean(axis=(2, 4)).reshape(len(arr_list), 256)
-
-                X_tr = _patch_to_16x16(sel_patches)
-                ridge = Ridge(alpha=2.0, random_state=42)
-                ridge.fit(X_tr, sel_embs)
-                rem_keys = [u_keys[j] for j in range(len(u_keys)) if j not in sel_set]
-                rem_patches = [u_patches[j] for j in range(len(u_keys)) if j not in sel_set]
-                for b0 in range(0, len(rem_patches), 8192):
-                    preds = ridge.predict(_patch_to_16x16(rem_patches[b0:b0 + 8192])).astype(np.float32)
-                    for rk, p_emb in zip(rem_keys[b0:b0 + 8192], preds):
-                        runtime_distilled[rk] = p_emb
-
-            try:
-                cache_path.parent.mkdir(parents=True, exist_ok=True)
-                with open(cache_path, "wb") as f_dc:
-                    pickle.dump(self._dino_patch_cache, f_dc, protocol=pickle.HIGHEST_PROTOCOL)
-            except Exception:
-                pass
-
-        dino_batch_embs = (
-            np.vstack([self._dino_patch_cache.get(k, runtime_distilled.get(k)) for k in patch_keys])
-            if patch_keys
-            else np.zeros((0, 16), dtype=np.float32)
-        )
-        if len(dino_batch_embs) > 0 and dino_batch_embs.shape[1] > 16:
-            from sklearn.decomposition import PCA
-            n_comp = min(16, dino_batch_embs.shape[0], dino_batch_embs.shape[1])
-            if n_comp >= 2:
-                pca_dino = PCA(n_components=n_comp, random_state=42)
-                dino_proj = pca_dino.fit_transform(dino_batch_embs)
-                if n_comp < 16:
-                    dino_proj = np.pad(dino_proj, ((0, 0), (0, 16 - n_comp)))
-            else:
-                dino_proj = dino_batch_embs[:, :16]
-        else:
-            dino_proj = dino_batch_embs
-
-        n_partial_dim = 23 + 100 + 64 + 16
-        glyph_feature_vectors = []
-        for idx, partial in enumerate(precomputed_partials):
-            if partial is None:
-                glyph_feature_vectors.append(np.zeros(n_partial_dim + 16, dtype=np.float32))
-                continue
-            dino_emb = dino_proj[idx] if idx < len(dino_proj) else np.zeros(16, dtype=np.float32)
-            dino_top = dino_emb[:16] if len(dino_emb) >= 16 else np.pad(dino_emb, (0, 16 - len(dino_emb)))
-            norm_d = float(np.linalg.norm(dino_top))
-            if norm_d > 1e-5:
-                dino_top = dino_top / norm_d
-            vec = list(partial)
-            vec.extend(dino_top.tolist())
-            glyph_feature_vectors.append(np.array(vec, dtype=np.float32))
-
-        X_raw = np.array(glyph_feature_vectors, dtype=np.float32)
-        scaler = StandardScaler()
-        X_scaled = scaler.fit_transform(X_raw)
-
-        # Apply domain subspace weights AFTER unit-variance scaling so 10x10 Bézier canvas & 8x8 grids
-        # combine harmoniously with continuous Bézier winding, metric scale, kinematics, and DINOv2.
-        w = np.ones(X_scaled.shape[1], dtype=np.float32)
-        w[0] = 2.8      # Continuous soft closure
-        w[1] = 2.4      # Signed CCW/CW winding
-        w[2] = 2.2      # Total curvature turning
-        w[3:6] = 2.6    # Physical log_h, log_w, log_area
-        w[6:8] = 2.2    # Hole ratio, log aspect
-        w[8] = 1.2      # Fill factor
-        w[9] = 2.2      # Stroke count
-        w[10:14] = 1.6  # Entry/exit tangents
-        w[14:16] = 1.8  # Log arc, tortuosity
-        w[16:18] = 1.2  # Nib width & variance
-        w[18:23] = 1.5  # 5-bin orientation histogram
-        w[23:123] = 0.55   # 10x10 Fixed-MM Rendered Bézier Canvas
-        w[123:187] = 0.40  # 8x8 Aspect-Normalized Grid
-        w[187:203] = 0.55  # H/V Projection Profiles
-        if X_scaled.shape[1] >= 219:
-            w[203:219] = 1.5
-        return X_scaled * w
-
-    @staticmethod
-    def classify_glyph_topology(
-        g: Dict[str, Any],
-        scale_calib: Optional[MetricScaleCalibration] = None,
-        stroke_key: str = "strokes"
-    ) -> str:
-        """
-        Classifies a glyph into continuous physical scale regimes (millimeters & tenths of mm)
-        WITHOUT rigid binary 0L/1L pixel-hole walls, allowing a 345° slightly-open 'o' to merge
-        naturally with a 360° closed 'o' via continuous Bézier winding & generative ribbon IoU:
-          - PUNCTUATION_OR_SPECK
-          - DRAWING_DEBRIS
-          - TINY_SCRIPT__TINY
-          - TALL_GALLOWS__TALL
-          - WIDE_LIGATURE__WIDE
-          - CORE_SCRIPT__CORE
-        """
-        gw = max(1.0, float(g.get("width", 20)))
-        gh = max(1.0, float(g.get("height", 20)))
-        aspect = gw / gh
-        area = float(g.get("area", gw * gh))
-
-        if scale_calib is None:
-            scale_calib = g.get("scale_calib")
-        if scale_calib is None:
-            c_type = g.get("corpus_type") or ("seraphinianus" if "serafini" in str(g.get("page_id", "")) else "voynich")
-            scale_calib = MetricScaleCalibration(manuscript_type=c_type)
-
-        h_mm = float(g.get("height_mm", 0.0)) or scale_calib.px_to_mm(gh)
-        w_mm = float(g.get("width_mm", 0.0)) or scale_calib.px_to_mm(gw)
-        area_mm2 = float(g.get("area_mm2", 0.0)) or scale_calib.area_px2_to_mm2(area)
-        g["height_mm"] = round(h_mm, 2)
-        g["width_mm"] = round(w_mm, 2)
-        g["area_mm2"] = round(area_mm2, 2)
-        g["height_dmm"] = round(h_mm * 10.0, 1)
-        g["width_dmm"] = round(w_mm * 10.0, 1)
-
-        if area_mm2 <= 0.40 or (w_mm <= 1.25 and h_mm <= scale_calib.TINY_MAX_HEIGHT_MM):
-            g["loop_count"] = 0
-            return "TINY_SCRIPT__TINY"
-
-        loops = GlyphCatalogue.count_glyph_loops(g, stroke_key=stroke_key)
-
-        if area_mm2 >= 25.0 or h_mm >= 14.0 or w_mm >= 14.0:
-            return "DRAWING_DEBRIS"
-
-        if (gh >= 1.32 * gw or aspect <= 0.82) and h_mm >= scale_calib.TALL_GALLOWS_MIN_HEIGHT_MM * 0.92:
-            return "TALL_GALLOWS__TALL"
-        if aspect >= 1.35 and w_mm >= scale_calib.WIDE_BENCH_MIN_WIDTH_MM:
-            return "WIDE_LIGATURE__WIDE"
-        return "CORE_SCRIPT__CORE"
-
+    # ------------------------------------------------------------------
+    # Natural Ward-Fisher Emergence & Conservative Duplicate Merge
+    # ------------------------------------------------------------------
     @staticmethod
     def _discover_emergent_clusters(
         glyphs: List[Dict[str, Any]],
         X_scaled: np.ndarray,
         topo_groups: Dict[str, List[int]],
     ) -> Tuple[List[Tuple[int, List[int], List[Dict[str, Any]]]], Dict[str, Any]]:
-        """
-        Parameter-free unsupervised emergent alphabet induction:
-        1. Consolidates sparse physical scale buckets (`< min_support`) into `CORE_SCRIPT__CORE`.
-        2. Builds exact Ward dendrograms within each physical scale regime and expands a global
-           priority frontier ordered by the dimensionless Fisher separation-to-dispersion ratio `rho`.
-        3. Automatically selects `K*` at the Kneedle maximum-curvature rate-distortion elbow.
-        """
-        import heapq
-        import math
-        from scipy.cluster.hierarchy import linkage
-
-        debris_groups: Dict[str, List[int]] = {}
-        raw_lexical: Dict[str, List[int]] = {}
-        for tg, idxs in topo_groups.items():
-            if tg.startswith("DRAWING_DEBRIS"):
-                debris_groups[tg] = idxs
-            else:
-                raw_lexical[tg] = idxs
-
-        N_lex = sum(len(idxs) for idxs in raw_lexical.values())
+        debris_groups = {tg: idxs for tg, idxs in topo_groups.items() if tg.startswith("DRAWING_DEBRIS")}
+        raw_lexical = {tg: idxs for tg, idxs in topo_groups.items() if not tg.startswith("DRAWING_DEBRIS")}
+        N_lex = sum(len(v) for v in raw_lexical.values())
         min_support = max(4, min(14, int(round(0.0020 * N_lex)))) if N_lex >= 20 else max(1, N_lex // 4)
 
         lexical_strata: Dict[str, List[int]] = {}
-        sparse_idxs: List[int] = []
+        sparse: List[int] = []
         for tg, idxs in raw_lexical.items():
             if len(idxs) >= min_support or N_lex < 20:
                 lexical_strata[tg] = list(idxs)
             else:
-                sparse_idxs.extend(idxs)
+                sparse.extend(idxs)
+        if sparse:
+            target_k = max(lexical_strata.keys(), key=lambda k: len(lexical_strata[k])) if lexical_strata else "CORE_SCRIPT__CORE"
+            lexical_strata.setdefault(target_k, []).extend(sparse)
 
-        if sparse_idxs:
-            if lexical_strata:
-                best_target = max(lexical_strata.keys(), key=lambda k_m: len(lexical_strata[k_m]))
-                lexical_strata[best_target].extend(sparse_idxs)
-            else:
-                lexical_strata["CORE_SCRIPT__CORE"] = sparse_idxs
+        if N_lex < 8 or not lexical_strata:
+            out = [(i, idxs, [glyphs[j] for j in idxs]) for i, idxs in enumerate(list(lexical_strata.values()) + list(debris_groups.values()))]
+            return out, {"induction_mode": "emergent_small_sample", "lexical_archetypes": len(lexical_strata), "debris_bins": len(debris_groups)}
 
-        raw_clusters: List[Tuple[int, List[int], List[Dict[str, Any]]]] = []
-        cid = 0
+        all_lex = [i for idxs in lexical_strata.values() for i in idxs]
+        tss = max(1e-6, float(np.sum((X_scaled[all_lex] - np.mean(X_scaled[all_lex], axis=0, keepdims=True)) ** 2)))
 
-        if N_lex < 8 or len(lexical_strata) == 0:
-            for _, idxs in lexical_strata.items():
-                raw_clusters.append((cid, idxs, [glyphs[i] for i in idxs]))
-                cid += 1
-            for _, idxs in debris_groups.items():
-                raw_clusters.append((cid, idxs, [glyphs[i] for i in idxs]))
-                cid += 1
-            return raw_clusters, {"induction_mode": "emergent_small_sample", "lexical_archetypes": len(lexical_strata)}
-
-        all_lex_idx = [i for idxs in lexical_strata.values() for i in idxs]
-        X_lex = X_scaled[all_lex_idx]
-        tss = max(1e-6, float(np.sum((X_lex - np.mean(X_lex, axis=0, keepdims=True)) ** 2)))
-
-        def _stats(g_idxs: List[int]) -> Tuple[np.ndarray, float]:
-            pts = X_scaled[g_idxs]
+        def _stats(idxs: List[int]) -> Tuple[np.ndarray, float]:
+            pts = X_scaled[idxs]
             mu = np.mean(pts, axis=0)
             return mu, float(np.sum((pts - mu) ** 2))
 
         trees: Dict[str, Tuple[Dict[int, List[int]], Dict[int, Tuple[int, int]], float]] = {}
-        coreset_overflow: Dict[str, List[int]] = {}
+        overflow: Dict[str, List[int]] = {}
         leaves: List[Tuple[str, int, List[int], float]] = []
         pq: List[Tuple[float, int, str, int, int, int, float, float, float]] = []
         uid = 0
-        max_ward_n = 3600
 
         for tg, idxs in lexical_strata.items():
             m = len(idxs)
             _, w0 = _stats(idxs)
-            # Keep stationary dots / tiny specks as a single clean stratum so they never
-            # consume dozens of Ward-Fisher splits meant for genuine letterforms.
             if m < 2 * min_support or tg.startswith("TINY_SCRIPT"):
                 leaves.append((tg, 0, idxs, w0))
                 continue
-            if m > max_ward_n:
-                sel_pos = np.linspace(0, m - 1, max_ward_n, dtype=int)
-                sel_set = set(int(v) for v in sel_pos)
-                active_idxs = [idxs[k] for k in sel_pos]
-                coreset_overflow[tg] = [idxs[k] for k in range(m) if k not in sel_set]
-                w_scale = float(m) / float(len(active_idxs))
-                min_sup_eff = max(4, int(round(min_support / w_scale)))
+            if m > 3600:
+                sel = np.linspace(0, m - 1, 3600, dtype=int)
+                sel_s = set(int(v) for v in sel)
+                active = [idxs[k] for k in sel]
+                overflow[tg] = [idxs[k] for k in range(m) if k not in sel_s]
+                w_sc = float(m) / float(len(active))
+                ms_eff = max(4, int(round(min_support / w_sc)))
             else:
-                active_idxs = idxs
-                w_scale = 1.0
-                min_sup_eff = min_support
+                active, w_sc, ms_eff = idxs, 1.0, min_support
 
-            mc = len(active_idxs)
-            Z = linkage(X_scaled[active_idxs], method="ward")
-            nm = {k: [active_idxs[k]] for k in range(mc)}
+            mc = len(active)
+            Z = linkage(X_scaled[active], method="ward")
+            nm = {k: [active[k]] for k in range(mc)}
             nc = {}
             for s_i in range(mc - 1):
                 c1, c2 = int(Z[s_i, 0]), int(Z[s_i, 1])
                 nm[mc + s_i] = nm[c1] + nm[c2]
                 nc[mc + s_i] = (c1, c2)
             root = 2 * mc - 2
-            trees[tg] = (nm, nc, w_scale)
+            trees[tg] = (nm, nc, w_sc)
             leaves.append((tg, root, nm[root], w0))
-
             c1, c2 = nc[root]
-            m1, m2 = nm[c1], nm[c2]
-            if len(m1) >= min_sup_eff and len(m2) >= min_sup_eff:
-                mu1, w1 = _stats(m1)
-                mu2, w2 = _stats(m2)
-                sep = float(np.linalg.norm(mu1 - mu2))
-                sig_w = math.sqrt(max(1e-6, (w1 + w2) / float(len(m1) + len(m2))))
-                rho = sep / sig_w
-                sc = rho * (((len(m1) + len(m2)) * w_scale) / float(N_lex)) ** 0.18
+            if len(nm[c1]) >= ms_eff and len(nm[c2]) >= ms_eff:
+                mu1, w1 = _stats(nm[c1])
+                mu2, w2 = _stats(nm[c2])
+                rho = float(np.linalg.norm(mu1 - mu2)) / math.sqrt(max(1e-6, (w1 + w2) / float(len(nm[c1]) + len(nm[c2]))))
+                sc = rho * (((len(nm[c1]) + len(nm[c2])) * w_sc) / float(N_lex)) ** 0.18
                 uid += 1
-                heapq.heappush(pq, (-sc, uid, tg, root, c1, c2, w1 * w_scale, w2 * w_scale, rho))
+                heapq.heappush(pq, (-sc, uid, tg, root, c1, c2, w1 * w_sc, w2 * w_sc, rho))
 
-        # Expand natural Ward-Fisher frontier up to natural support horizon (no fixed target K)
         max_horizon = min(84, max(48, N_lex // max(1, min_support)))
-        snapshots: List[Tuple[int, float, float, List[Tuple[str, int, List[int], float]]]] = [
-            (len(leaves), sum(x[3] for x in leaves) / tss, 9.99, list(leaves))
-        ]
-
+        snapshots = [(len(leaves), sum(x[3] for x in leaves) / tss, 9.99, list(leaves))]
         while pq and len(leaves) < max_horizon:
             _, _, tg_k, nid, c1, c2, w1, w2, rho = heapq.heappop(pq)
             pos = next((i for i, x in enumerate(leaves) if x[0] == tg_k and x[1] == nid), -1)
             if pos < 0:
                 continue
             nm_l, nc_l, w_sc_l = trees[tg_k]
-            min_sup_l = max(4, int(round(min_support / w_sc_l)))
+            ms_l = max(4, int(round(min_support / w_sc_l)))
             leaves.pop(pos)
             leaves.append((tg_k, c1, nm_l[c1], w1))
             leaves.append((tg_k, c2, nm_l[c2], w2))
             for ch in (c1, c2):
                 if ch in nc_l:
                     cc1, cc2 = nc_l[ch]
-                    m1, m2 = nm_l[cc1], nm_l[cc2]
-                    if len(m1) >= min_sup_l and len(m2) >= min_sup_l:
-                        mu1, cw1 = _stats(m1)
-                        mu2, cw2 = _stats(m2)
-                        sep = float(np.linalg.norm(mu1 - mu2))
-                        sig_w = math.sqrt(max(1e-6, (cw1 + cw2) / float(len(m1) + len(m2))))
-                        r_c = sep / sig_w
-                        sc_c = r_c * (((len(m1) + len(m2)) * w_sc_l) / float(N_lex)) ** 0.18
+                    if len(nm_l[cc1]) >= ms_l and len(nm_l[cc2]) >= ms_l:
+                        mu1, cw1 = _stats(nm_l[cc1])
+                        mu2, cw2 = _stats(nm_l[cc2])
+                        r_c = float(np.linalg.norm(mu1 - mu2)) / math.sqrt(max(1e-6, (cw1 + cw2) / float(len(nm_l[cc1]) + len(nm_l[cc2]))))
+                        sc_c = r_c * (((len(nm_l[cc1]) + len(nm_l[cc2])) * w_sc_l) / float(N_lex)) ** 0.18
                         uid += 1
                         heapq.heappush(pq, (-sc_c, uid, tg_k, ch, cc1, cc2, cw1 * w_sc_l, cw2 * w_sc_l, r_c))
             snapshots.append((len(leaves), sum(x[3] for x in leaves) / tss, rho, list(leaves)))
@@ -741,59 +440,43 @@ class GlyphCatalogue:
         if len(snapshots) >= 3:
             ks = np.array([s[0] for s in snapshots], dtype=np.float64)
             ds = np.array([s[1] for s in snapshots], dtype=np.float64)
-            rhos = np.array([s[2] for s in snapshots], dtype=np.float64)
-            k_norm = (ks - ks[0]) / max(1.0, ks[-1] - ks[0])
-            d_norm = (ds - ds[-1]) / max(1e-6, ds[0] - ds[-1])
-            knee_scores = 1.0 - k_norm - d_norm
-            # Expand until within-cluster variance drops below 44% (or at least 48 archetypes when available)
-            # so natural emergent alphabets land cleanly in the ~50-80 archetype range for faithful retro-transcription.
-            eligible = [idx_s for idx_s in range(len(snapshots)) if ds[idx_s] <= 0.44]
-            if not eligible:
-                eligible = [idx_s for idx_s in range(len(snapshots)) if ks[idx_s] >= min(52, int(ks[-1]))]
-            if eligible:
-                elbow_idx = max(eligible, key=lambda idx_s: float(knee_scores[idx_s]))
-            else:
-                elbow_idx = int(np.argmax(knee_scores))
+            kn = (ks - ks[0]) / max(1.0, ks[-1] - ks[0])
+            dn = (ds - ds[-1]) / max(1e-6, ds[0] - ds[-1])
+            knee = 1.0 - kn - dn
+            elig = [i for i in range(len(snapshots)) if ds[i] <= 0.44] or [i for i in range(len(snapshots)) if ks[i] >= min(52, int(ks[-1]))]
+            elbow = max(elig, key=lambda i: float(knee[i])) if elig else int(np.argmax(knee))
         else:
-            elbow_idx = len(snapshots) - 1
+            elbow = len(snapshots) - 1
 
-        chosen_k, chosen_wcss_ratio, chosen_rho, chosen_leaves = snapshots[elbow_idx]
-        # Re-attach any coreset overflow members in large strata to their exact nearest chosen leaf centroid
-        leaf_lists_by_tg: Dict[str, List[List[int]]] = {}
-        ordered_leaf_lists: List[List[int]] = []
-        for tg_l, _, member_idxs, _ in chosen_leaves:
-            mlist = list(member_idxs)
-            ordered_leaf_lists.append(mlist)
-            leaf_lists_by_tg.setdefault(tg_l, []).append(mlist)
+        chosen_k, chosen_ds, chosen_rho, chosen_leaves = snapshots[elbow]
+        by_tg: Dict[str, List[List[int]]] = {}
+        ordered_lists: List[List[int]] = []
+        for tg_l, _, mems, _ in chosen_leaves:
+            ml = list(mems)
+            ordered_lists.append(ml)
+            by_tg.setdefault(tg_l, []).append(ml)
 
-        for tg_ov, ov_idxs in coreset_overflow.items():
-            tg_leaves = leaf_lists_by_tg.get(tg_ov, [])
-            if len(tg_leaves) == 1:
-                tg_leaves[0].extend(ov_idxs)
-            elif len(tg_leaves) > 1 and ov_idxs:
-                leaf_mus = np.vstack([np.mean(X_scaled[ll], axis=0) for ll in tg_leaves])
-                for b0 in range(0, len(ov_idxs), 4096):
-                    b_idxs = ov_idxs[b0:b0 + 4096]
-                    d_mat = pairwise_distances(X_scaled[b_idxs], leaf_mus)
-                    nearest = np.argmin(d_mat, axis=1)
-                    for bi, li in zip(b_idxs, nearest):
-                        tg_leaves[int(li)].append(bi)
+        for tg_ov, ov in overflow.items():
+            tl = by_tg.get(tg_ov, [])
+            if len(tl) == 1:
+                tl[0].extend(ov)
+            elif len(tl) > 1 and ov:
+                mus = np.vstack([np.mean(X_scaled[ll], axis=0) for ll in tl])
+                for b0 in range(0, len(ov), 4096):
+                    bi = ov[b0:b0 + 4096]
+                    for g_i, li in zip(bi, np.argmin(pairwise_distances(X_scaled[bi], mus), axis=1)):
+                        tl[int(li)].append(g_i)
 
-        for mlist in ordered_leaf_lists:
-            raw_clusters.append((cid, mlist, [glyphs[i] for i in mlist]))
-            cid += 1
-        for _, idxs in debris_groups.items():
-            raw_clusters.append((cid, idxs, [glyphs[i] for i in idxs]))
-            cid += 1
-
-        meta = {
+        raw_out = []
+        for cid, ml in enumerate(ordered_lists + list(debris_groups.values())):
+            raw_out.append((cid, ml, [glyphs[i] for i in ml]))
+        return raw_out, {
             "induction_mode": "emergent_kneedle_fisher",
             "lexical_archetypes": int(chosen_k),
-            "debris_bins": int(len(debris_groups)),
-            "kneedle_wcss_ratio": round(float(chosen_wcss_ratio), 4),
+            "debris_bins": len(debris_groups),
+            "kneedle_wcss_ratio": round(float(chosen_ds), 4),
             "fisher_rho_at_elbow": round(float(chosen_rho), 3),
         }
-        return raw_clusters, meta
 
     @classmethod
     def _apply_generative_forger_gate(
@@ -805,102 +488,60 @@ class GlyphCatalogue:
         stroke_key: str = "strokes",
     ) -> Tuple[List[Tuple[int, List[int], List[Dict[str, Any]]]], Dict[str, int]]:
         """
-        Simple, high-resolution Conservative Substitutability Gate:
-          1. Merges true duplicates ONLY: stationary dots -> 1 dot archetype, or pairs of
-             medoids with identical loop count, <=25% scale delta, and crisp 40x40 IoU >= 0.74.
-          2. Performs ONE conservative joint-space refinement pass (55% crisp 40x40 visual IoU
-             + 45% DINOv2/kinematic cosine similarity, with strict scale & loop-count guards),
-             moving a glyph ONLY when the new archetype beats its current Ward assignment by >= +0.05.
+        Conservative crisp 40x40 duplicate-only merge (ZERO destructive EM overwrite!):
+        merges stationary dots into 1 dot archetype, and merges near-identical medoids
+        (`IoU >= 0.78`, `scale <= 1.25x`, matching loop count OR both soft-closed 'o' bowls).
         """
-        is_serafini = (corpus_type.lower() == "seraphinianus")
-        win_mm = 7.6 if is_serafini else 5.2
-
+        win_mm = 7.6 if corpus_type.lower() == "seraphinianus" else 5.2
         strokes_mm_all = [cls.extract_canonical_strokes_mm(g, stroke_key=stroke_key) for g in glyphs]
-        canv_fixed = [cls.render_bezier_mm_canvas(sm, canvas_dim=40, window_mm=win_mm) for sm in strokes_mm_all]
-        canv_norm = [cls.render_bezier_mm_canvas(sm, canvas_dim=32, window_mm=None) for sm in strokes_mm_all]
-        F_fixed = np.stack([c.ravel() for c in canv_fixed], axis=0).astype(np.float32) if canv_fixed else np.zeros((0, 1600), dtype=np.float32)
-        F_norm = np.stack([c.ravel() for c in canv_norm], axis=0).astype(np.float32) if canv_norm else np.zeros((0, 1024), dtype=np.float32)
+        canv_f = [cls.render_bezier_mm_canvas(sm, canvas_dim=40, window_mm=win_mm) for sm in strokes_mm_all]
+        canv_n = [cls.render_bezier_mm_canvas(sm, canvas_dim=32, window_mm=None) for sm in strokes_mm_all]
+        soft_cl_all = [cls._continuous_bezier_winding_and_closure(sm)[0] for sm in strokes_mm_all]
 
-        lexical_lists: List[List[int]] = []
-        debris_lists: List[List[int]] = []
-        for _, idxs, c_glyphs in raw_clusters:
-            if not idxs:
-                continue
-            if c_glyphs[0].get("topology_group", "").startswith("DRAWING_DEBRIS"):
-                debris_lists.append(list(idxs))
-            else:
-                lexical_lists.append(list(idxs))
+        lexical_lists = [list(idxs) for _, idxs, cg in raw_clusters if idxs and not cg[0].get("topology_group", "").startswith("DRAWING_DEBRIS")]
+        debris_lists = [list(idxs) for _, idxs, cg in raw_clusters if idxs and cg[0].get("topology_group", "").startswith("DRAWING_DEBRIS")]
 
-        def _vec_pair_iou(query_idx: int, target_idxs: List[int]) -> np.ndarray:
-            t_arr = np.asarray(target_idxs, dtype=np.int64)
-            qf, tf = F_fixed[query_idx], F_fixed[t_arr]
-            uf = np.maximum(tf, qf).sum(axis=1)
-            iou_f = np.where(uf > 1e-5, np.minimum(tf, qf).sum(axis=1) / np.maximum(uf, 1e-5), 0.0)
-            qn, tn = F_norm[query_idx], F_norm[t_arr]
-            un = np.maximum(tn, qn).sum(axis=1)
-            iou_n = np.where(un > 1e-5, np.minimum(tn, qn).sum(axis=1) / np.maximum(un, 1e-5), 0.0)
-            return 0.55 * iou_f + 0.45 * iou_n
-
-        def _medoid_global_idx(m_idxs: List[int]) -> int:
+        def _medoid(m_idxs: List[int]) -> int:
             if len(m_idxs) == 1:
                 return m_idxs[0]
-            pts = X_scaled[m_idxs]
-            mu = np.mean(pts, axis=0, keepdims=True)
-            d = pairwise_distances(pts, mu).flatten()
-            if len(m_idxs) <= 3:
-                return m_idxs[int(np.argmin(d))]
-            cand_order = np.argsort(d)[: min(20, len(m_idxs))]
-            step_s = max(1, len(m_idxs) // 48)
-            eval_idxs = m_idxs[::step_s][:48]
-            best_gi = m_idxs[int(cand_order[0])]
-            best_sc = -1.0
-            for ci in cand_order:
-                gi = m_idxs[int(ci)]
-                mean_iou = float(np.mean(_vec_pair_iou(gi, eval_idxs)))
-                if mean_iou > best_sc:
-                    best_sc = mean_iou
-                    best_gi = gi
-            return best_gi
+            mu = np.mean(X_scaled[m_idxs], axis=0, keepdims=True)
+            return m_idxs[int(np.argmin(pairwise_distances(X_scaled[m_idxs], mu).ravel()))]
 
-        def _is_dot_glyph(g_obj: Dict[str, Any]) -> bool:
-            if g_obj.get("is_dot", False):
+        def _is_dot(g: Dict[str, Any]) -> bool:
+            if g.get("is_dot"):
                 return True
-            sts = g_obj.get(stroke_key) or g_obj.get("strokes", [])
+            sts = g.get(stroke_key) or g.get("strokes", [])
             if sts and all(len(s.get("points", [])) <= 1 for s in sts):
                 return True
-            hm_g = float(g_obj.get("height_mm", 2.0))
-            wm_g = float(g_obj.get("width_mm", 2.0))
-            return hm_g <= 1.85 and wm_g <= 1.85 and g_obj.get("loop_count", 0) == 0 and sum(float(s.get("length_mm", 0.0)) for s in sts) <= 0.35
+            return float(g.get("height_mm", 2.0)) <= 1.5 and float(g.get("width_mm", 2.0)) <= 1.5 and cls.count_glyph_loops(g, stroke_key) == 0 and sum(float(s.get("length_mm", 0.0)) for s in sts) <= 0.35
 
-        # Pass 1: Strict Duplicate Medoid Merge (dots -> 1 archetype; identical shapes with crisp IoU >= 0.74)
         merges_done = 0
         merged_any = True
         while merged_any and len(lexical_lists) >= 2:
             merged_any = False
-            meds = [_medoid_global_idx(ml) for ml in lexical_lists]
-            best_pair = None
-            best_iou = 0.74
+            meds = [_medoid(ml) for ml in lexical_lists]
+            best_pair, best_iou = None, 0.78
             for i in range(len(lexical_lists)):
                 ga = glyphs[meds[i]]
                 ha, wa = max(0.3, float(ga.get("height_mm", 2.0))), max(0.3, float(ga.get("width_mm", 2.0)))
-                la = int(ga.get("loop_count", 0))
-                is_dot_a = _is_dot_glyph(ga)
+                la, da = cls.count_glyph_loops(ga, stroke_key), _is_dot(ga)
                 for j in range(i + 1, len(lexical_lists)):
                     gb = glyphs[meds[j]]
                     hb, wb = max(0.3, float(gb.get("height_mm", 2.0))), max(0.3, float(gb.get("width_mm", 2.0)))
-                    lb = int(gb.get("loop_count", 0))
-                    is_dot_b = _is_dot_glyph(gb)
-                    if is_dot_a and is_dot_b:
+                    lb, db = cls.count_glyph_loops(gb, stroke_key), _is_dot(gb)
+                    if da and db:
                         best_pair, best_iou = (i, j), 1.0
                         break
-                    if is_dot_a != is_dot_b or la != lb:
+                    if da != db:
+                        continue
+                    # Allow 345° slightly-open 'o' (0L) to merge with 360° closed 'o' (1L) when both have high soft_closure
+                    both_soft_closed = (soft_cl_all[meds[i]] >= 0.45 and soft_cl_all[meds[j]] >= 0.45)
+                    if la != lb and not (abs(la - lb) == 1 and both_soft_closed):
                         continue
                     if max(ha / hb, hb / ha) > 1.25 or max(wa / wb, wb / wa) > 1.25:
                         continue
-                    iou_f = cls._soft_canvas_iou(canv_fixed[meds[i]], canv_fixed[meds[j]])
-                    iou_n = cls._soft_canvas_iou(canv_norm[meds[i]], canv_norm[meds[j]])
-                    comb = 0.55 * iou_f + 0.45 * iou_n
-                    if iou_f >= 0.72 and iou_n >= 0.74 and comb > best_iou:
+                    comb = 0.55 * cls._soft_canvas_iou(canv_f[meds[i]], canv_f[meds[j]]) + 0.45 * cls._soft_canvas_iou(canv_n[meds[i]], canv_n[meds[j]])
+                    if comb > best_iou:
                         best_iou, best_pair = comb, (i, j)
                 if best_pair is not None and best_iou == 1.0:
                     break
@@ -911,367 +552,141 @@ class GlyphCatalogue:
                 merges_done += 1
                 merged_any = True
 
-        # Pass 2: Single Conservative Joint Refinement (preserves DINOv2 + kinematics while fixing boundary outliers)
-        em_reassigned = 0
-        if len(lexical_lists) >= 2:
-            all_lex_idxs = [gi for ml in lexical_lists for gi in ml]
-            lex_arr = np.asarray(all_lex_idxs, dtype=np.int64)
-            cur_cid = np.array([ci for ci, ml in enumerate(lexical_lists) for _ in ml], dtype=np.int32)
-            h_all = np.array([max(0.3, float(glyphs[gi].get("height_mm", 2.0))) for gi in all_lex_idxs], dtype=np.float32)
-            w_all = np.array([max(0.3, float(glyphs[gi].get("width_mm", 2.0))) for gi in all_lex_idxs], dtype=np.float32)
-            loop_all = np.array([int(glyphs[gi].get("loop_count", 0)) for gi in all_lex_idxs], dtype=np.int32)
-            dot_all = np.array([_is_dot_glyph(glyphs[gi]) for gi in all_lex_idxs], dtype=bool)
+        out = [(cid, ml, [glyphs[i] for i in ml]) for cid, ml in enumerate(lexical_lists + debris_lists)]
+        return out, {"forger_splits": 0, "forger_merges": merges_done, "generative_em_reassigned": 0, "final_lexical_archetypes": len(lexical_lists)}
 
-            F_lex_f = F_fixed[lex_arr]
-            F_lex_n = F_norm[lex_arr]
-            X_lex = X_scaled[lex_arr].astype(np.float32)
-            X_norms = np.maximum(1e-6, np.linalg.norm(X_lex, axis=1, keepdims=True))
-            X_unit = X_lex / X_norms
-
-            meds = [_medoid_global_idx(ml) for ml in lexical_lists]
-            K = len(meds)
-            scores = np.full((len(all_lex_idxs), K), -1.0, dtype=np.float32)
-            for k_i, (ml, med_g) in enumerate(zip(lexical_lists, meds)):
-                gm = glyphs[med_g]
-                hm, wm = max(0.3, float(gm.get("height_mm", 2.0))), max(0.3, float(gm.get("width_mm", 2.0)))
-                lm = int(gm.get("loop_count", 0))
-                is_dot_m = _is_dot_glyph(gm)
-
-                uf = np.maximum(F_lex_f, F_fixed[med_g]).sum(axis=1)
-                iou_f = np.where(uf > 1e-5, np.minimum(F_lex_f, F_fixed[med_g]).sum(axis=1) / np.maximum(uf, 1e-5), 0.0)
-                un = np.maximum(F_lex_n, F_norm[med_g]).sum(axis=1)
-                iou_n = np.where(un > 1e-5, np.minimum(F_lex_n, F_norm[med_g]).sum(axis=1) / np.maximum(un, 1e-5), 0.0)
-                vis_iou = 0.55 * iou_f + 0.45 * iou_n
-
-                c_vec = np.mean(X_scaled[ml], axis=0).astype(np.float32)
-                c_vec = c_vec / max(1e-6, float(np.linalg.norm(c_vec)))
-                feat_sim = 0.5 * (1.0 + np.clip(X_unit @ c_vec, -1.0, 1.0))
-
-                r_h = np.maximum(h_all / hm, hm / h_all)
-                r_w = np.maximum(w_all / wm, wm / w_all)
-                scale_pen = np.where((r_h <= 1.45) & (r_w <= 1.45), 1.0, np.maximum(0.40, 1.0 - 0.30 * (np.maximum(r_h, r_w) - 1.45)))
-                loop_diff = np.abs(loop_all - lm)
-                loop_pen = np.where(loop_diff == 0, 1.0, np.where(loop_diff == 1, 0.70, 0.35))
-
-                sc_k = (0.70 * vis_iou + 0.30 * feat_sim) * scale_pen * loop_pen
-                if is_dot_m:
-                    sc_k = np.where(dot_all, sc_k + 0.35, sc_k * 0.25)
-                else:
-                    sc_k = np.where(dot_all, sc_k * 0.30, sc_k)
-                scores[:, k_i] = sc_k
-
-            best_k = np.argmax(scores, axis=1)
-            final_k = best_k
-            em_reassigned = int(np.sum(final_k != cur_cid))
-
-            new_buckets: List[List[int]] = [[] for _ in range(K)]
-            for pos_i, k_f in enumerate(final_k):
-                new_buckets[int(k_f)].append(all_lex_idxs[pos_i])
-            lexical_lists = [b for b in new_buckets if len(b) > 0]
-
-        out_clusters: List[Tuple[int, List[int], List[Dict[str, Any]]]] = []
-        cid_new = 0
-        for ml in lexical_lists:
-            out_clusters.append((cid_new, ml, [glyphs[i] for i in ml]))
-            cid_new += 1
-        for dl in debris_lists:
-            out_clusters.append((cid_new, dl, [glyphs[i] for i in dl]))
-            cid_new += 1
-
-        return out_clusters, {
-            "forger_splits": 0,
-            "forger_merges": merges_done,
-            "generative_em_reassigned": em_reassigned,
-            "final_lexical_archetypes": len(lexical_lists),
-        }
-
+    # ------------------------------------------------------------------
+    # Public Catalogue Builders & Exporter
+    # ------------------------------------------------------------------
     def build_catalogue(
         self,
         glyphs: List[Dict[str, Any]],
         corpus_type: str = "voynich",
         scale_calib: Optional[MetricScaleCalibration] = None,
         stroke_key: str = "strokes",
-        tag_field: str = "canonical_type"
+        tag_field: str = "canonical_type",
     ) -> Dict[str, Any]:
-        """
-        Induces the Canonical Alphabet via continuous Bézier + kinematic + DINOv2 clustering,
-        natural Kneedle-Fisher emergence, and the Generative Substitutability Forger Gate
-        (when `target_alphabet_size is None`) or explicit target partitioning (for unit tests).
-        """
         if not glyphs:
             return {"total_glyphs": 0, "canonical_alphabet_size": 0, "alphabet": []}
-
         if scale_calib is None:
             scale_calib = MetricScaleCalibration(manuscript_type=corpus_type)
 
         X_scaled = self.extract_glyph_features(glyphs, stroke_key=stroke_key)
-
-        for g in glyphs:
-            g["topology_group"] = self.classify_glyph_topology(g, scale_calib=scale_calib, stroke_key=stroke_key)
-
         topo_groups: Dict[str, List[int]] = {}
         for idx, g in enumerate(glyphs):
+            g["loop_count"] = self.count_glyph_loops(g, stroke_key=stroke_key)
+            g["topology_group"] = self.classify_glyph_topology(g, scale_calib=scale_calib, stroke_key=stroke_key)
             topo_groups.setdefault(g["topology_group"], []).append(idx)
 
         emergence_meta: Dict[str, Any] = {"induction_mode": "explicit_target"}
         if self.target_alphabet_size is None:
             raw_clusters, emergence_meta = self._discover_emergent_clusters(glyphs, X_scaled, topo_groups)
             if len(glyphs) >= 12:
-                raw_clusters, gate_stats = self._apply_generative_forger_gate(
-                    glyphs, X_scaled, raw_clusters, corpus_type=corpus_type, stroke_key=stroke_key
-                )
+                raw_clusters, gate_stats = self._apply_generative_forger_gate(glyphs, X_scaled, raw_clusters, corpus_type=corpus_type, stroke_key=stroke_key)
                 emergence_meta.update(gate_stats)
         else:
             raw_clusters = []
-            cluster_id_counter = 0
-            non_debris_total = sum(
-                len(idxs) for tg, idxs in topo_groups.items()
-                if not tg.startswith("DRAWING_DEBRIS")
-            )
-            effective_total = max(1, non_debris_total)
-
+            cid = 0
+            eff_tot = max(1, sum(len(v) for k, v in topo_groups.items() if not k.startswith("DRAWING_DEBRIS")))
             for tg, indices in topo_groups.items():
                 if tg.startswith("DRAWING_DEBRIS") or len(indices) <= 2:
-                    raw_clusters.append((cluster_id_counter, indices, [glyphs[i] for i in indices]))
-                    cluster_id_counter += 1
+                    raw_clusters.append((cid, indices, [glyphs[i] for i in indices]))
+                    cid += 1
                     continue
-
-                sub_X = X_scaled[indices]
-                prop = len(indices) / float(effective_total)
-                k_sub = max(1, min(int(round(self.target_alphabet_size * prop)), len(indices)))
-
+                k_sub = max(1, min(int(round(self.target_alphabet_size * (len(indices) / float(eff_tot)))), len(indices)))
                 if k_sub == 1:
-                    raw_clusters.append((cluster_id_counter, indices, [glyphs[i] for i in indices]))
-                    cluster_id_counter += 1
+                    raw_clusters.append((cid, indices, [glyphs[i] for i in indices]))
+                    cid += 1
                 else:
-                    clusterer = AgglomerativeClustering(n_clusters=k_sub, metric="euclidean", linkage="ward")
-                    sub_labels = clusterer.fit_predict(sub_X)
-                    for sl in sorted(set(sub_labels)):
-                        sub_idx = [indices[i] for i in np.where(sub_labels == sl)[0]]
-                        raw_clusters.append((cluster_id_counter, sub_idx, [glyphs[i] for i in sub_idx]))
-                        cluster_id_counter += 1
+                    lbls = AgglomerativeClustering(n_clusters=k_sub, metric="euclidean", linkage="ward").fit_predict(X_scaled[indices])
+                    for sl in sorted(set(lbls)):
+                        sub_i = [indices[i] for i in np.where(lbls == sl)[0]]
+                        raw_clusters.append((cid, sub_i, [glyphs[i] for i in sub_i]))
+                        cid += 1
 
-        # Sort raw clusters: genuine letterforms first (by frequency desc), debris/specks at the end
-        def cluster_sort_key(item):
-            c_glyphs = item[2]
-            topo = c_glyphs[0].get("topology_group", "")
-            is_debris = 1 if topo.startswith("DRAWING_DEBRIS") else 0
-            return (is_debris, -len(c_glyphs))
+        raw_clusters.sort(key=lambda item: (1 if item[2][0].get("topology_group", "").startswith("DRAWING_DEBRIS") else 0, -len(item[2])))
 
-        raw_clusters.sort(key=cluster_sort_key)
+        alphabet_entries: List[Dict[str, Any]] = []
+        assigned_codes = set()
+        win_m = 7.6 if corpus_type.lower() == "seraphinianus" else 5.2
 
-        # Build canonical glyph entries
-        alphabet_entries = []
-        assigned_standard_codes = set()
-        for rank, (cluster_id, indices, cluster_glyphs) in enumerate(raw_clusters, start=1):
-            cluster_points = X_scaled[indices]
+        for rank, (cluster_id, indices, c_glyphs) in enumerate(raw_clusters, start=1):
+            c_pts = X_scaled[indices]
+            centroid = np.mean(c_pts, axis=0, keepdims=True)
+            dists = pairwise_distances(c_pts, centroid).ravel()
 
-            # Find true generative consensus medoid: among top-24 centroid candidates, pick the member
-            # maximizing mean soft Bézier IoU against its cluster (ensuring crisp, high-overlap exemplars!)
-            centroid = np.mean(cluster_points, axis=0, keepdims=True)
-            centroid_dists = pairwise_distances(cluster_points, centroid).flatten()
-
-            best_local_idx = int(np.argmin(centroid_dists))
+            # Select best generative medoid among top-20 centroid candidates on crisp 40x40 canvas
+            best_loc = int(np.argmin(dists))
             if len(indices) > 2:
-                win_m = 7.6 if corpus_type.lower() == "seraphinianus" else 5.2
-                cand_locs = np.argsort(centroid_dists)[: min(24, len(indices))]
-                step_ev = max(1, len(indices) // 48)
-                eval_locs = list(range(0, len(indices), step_ev))[:48]
-                union_locs = sorted(set(int(x) for x in cand_locs) | set(eval_locs))
-                c_fix_map = {}
-                c_nrm_map = {}
-                for li in union_locs:
-                    sm_li = self.extract_canonical_strokes_mm(cluster_glyphs[li], stroke_key=stroke_key)
-                    c_fix_map[li] = self.render_bezier_mm_canvas(sm_li, canvas_dim=40, window_mm=win_m).ravel()
-                    c_nrm_map[li] = self.render_bezier_mm_canvas(sm_li, canvas_dim=32, window_mm=None).ravel()
-                ef_mat = np.stack([c_fix_map[li] for li in eval_locs], axis=0)
-                en_mat = np.stack([c_nrm_map[li] for li in eval_locs], axis=0)
+                cands = np.argsort(dists)[:min(20, len(indices))]
+                evals = list(range(0, len(indices), max(1, len(indices) // 48)))[:48]
+                union_l = sorted(set(int(x) for x in cands) | set(evals))
+                cf = {li: self.render_bezier_mm_canvas(self.extract_canonical_strokes_mm(c_glyphs[li], stroke_key), 40, win_m).ravel() for li in union_l}
+                cn = {li: self.render_bezier_mm_canvas(self.extract_canonical_strokes_mm(c_glyphs[li], stroke_key), 32, None).ravel() for li in union_l}
+                ef_m, en_m = np.stack([cf[li] for li in evals]), np.stack([cn[li] for li in evals])
+                best_sc = -1e9
+                for li in cands:
+                    li = int(li)
+                    uf = np.maximum(ef_m, cf[li]).sum(axis=1)
+                    un = np.maximum(en_m, cn[li]).sum(axis=1)
+                    sc = float(np.mean(0.55 * np.where(uf > 1e-5, np.minimum(ef_m, cf[li]).sum(axis=1) / np.maximum(uf, 1e-5), 0.0) + 0.45 * np.where(un > 1e-5, np.minimum(en_m, cn[li]).sum(axis=1) / np.maximum(un, 1e-5), 0.0)))
+                    if sc > best_sc:
+                        best_sc, best_loc = sc, li
 
-                best_score = -1e9
-                for loc_i in cand_locs:
-                    li = int(loc_i)
-                    qf, qn = c_fix_map[li], c_nrm_map[li]
-                    inter_f = np.minimum(ef_mat, qf).sum(axis=1)
-                    union_f = np.maximum(ef_mat, qf).sum(axis=1)
-                    iou_f = float(np.mean(np.where(union_f > 1e-5, inter_f / np.maximum(union_f, 1e-5), 0.0)))
-                    inter_n = np.minimum(en_mat, qn).sum(axis=1)
-                    union_n = np.maximum(en_mat, qn).sum(axis=1)
-                    iou_n = float(np.mean(np.where(union_n > 1e-5, inter_n / np.maximum(union_n, 1e-5), 0.0)))
-                    cand_score = 0.56 * iou_f + 0.44 * iou_n
-                    if cand_score > best_score:
-                        best_score = cand_score
-                        best_local_idx = li
-
-            medoid_local_idx = best_local_idx
-            exemplar_glyph = glyphs[indices[medoid_local_idx]]
-
-            # Compute exact pairwise morphological distances to the selected medoid
-            medoid_vec = cluster_points[[medoid_local_idx]]
-            dists = pairwise_distances(cluster_points, medoid_vec).flatten()
-
-            sorted_pairs = sorted(zip(dists, indices, cluster_glyphs), key=lambda x: x[0])
-            cluster_glyphs = [p[2] for p in sorted_pairs]
-
-            # Outlier quarantine: evaluate distance from medoid
-            med_dist = float(np.median(dists)) if len(dists) > 0 else 1.0
-            max_allowed_dist = self.distance_threshold if self.distance_threshold is not None else max(2.6, med_dist * 2.5)
-
-            # Calculate geometric averages for outlier thresholds and morphological matching
-            mean_strokes = round(float(np.mean([g.get("stroke_count", len(g.get("strokes", []))) for g in cluster_glyphs])), 2)
-            mean_height = round(float(np.mean([g.get("height", 20) for g in cluster_glyphs])), 1)
-            mean_width = round(float(np.mean([g.get("width", 15) for g in cluster_glyphs])), 1)
-            cluster_loops = int(exemplar_glyph.get("loop_count", 0))
-            cluster_topology = exemplar_glyph.get("topology_group", "CORE_SCRIPT__CORE")
-            medoid_strokes_mm = self.extract_canonical_strokes_mm(exemplar_glyph, stroke_key=stroke_key)
-            medoid_canv_norm = self.render_bezier_mm_canvas(medoid_strokes_mm, canvas_dim=20, window_mm=None) if medoid_strokes_mm else None
-
-            inlier_count = 0
-            outlier_count = 0
-            rejection_bins_counts = {}
-
-            for d_val, g_idx, g_item in sorted_pairs:
-                gw = float(g_item.get("width", 20))
-                gh = float(g_item.get("height", 20))
-                g_area = float(g_item.get("area", gw * gh))
-                g_stk = float(g_item.get("stroke_count", len(g_item.get("strokes", []))))
-
-                # Continuous Forger conformance checks (no rigid 0L/1L pixel-hole penalty!):
-                # 1. Generative Bézier ribbon substitutability against medoid
-                gen_deviant = False
-                if medoid_canv_norm is not None and len(sorted_pairs) > 4:
-                    item_sm = self.extract_canonical_strokes_mm(g_item, stroke_key=stroke_key)
-                    if item_sm:
-                        item_cn = self.render_bezier_mm_canvas(item_sm, canvas_dim=20, window_mm=None)
-                        if self._soft_canvas_iou(medoid_canv_norm, item_cn) < 0.28:
-                            gen_deviant = True
-                # 2. Physical scale tolerance
-                scale_deviant = (gh < 0.54 * mean_height or gh > 1.62 * mean_height or
-                                 gw < 0.52 * mean_width or gw > 1.70 * mean_width)
-                # 3. Distance from medoid
-                dist_out = bool(d_val > max_allowed_dist and len(sorted_pairs) > 3)
-
-                is_out = bool(dist_out or scale_deviant or gen_deviant)
-                g_item["medoid_distance"] = round(float(d_val), 3)
-                g_item["is_outlier"] = is_out
-
-                if is_out:
-                    outlier_count += 1
-                    calib_item = scale_calib or g_item.get("scale_calib") or MetricScaleCalibration(corpus_type)
-                    gw_mm = calib_item.px_to_mm(gw)
-                    gh_mm = calib_item.px_to_mm(gh)
-                    g_area_mm2 = calib_item.area_px2_to_mm2(g_area)
-
-                    if gen_deviant:
-                        b_tag = "GENERATIVE_RIBBON_MISMATCH"
-                    elif scale_deviant:
-                        b_tag = "PHYSICAL_SCALE_DEVIANT"
-                    elif corpus_type.lower() == "seraphinianus":
-                        if g_area_mm2 > 18.0 or gw_mm > 12.0 or gh_mm > 14.0:
-                            b_tag = "SERAFINI_ILLUSTRATION_BLEED"
-                        elif g_area_mm2 <= calib_item.DOT_MAX_AREA_MM2 or (gw_mm <= calib_item.DOT_MAX_DIAMETER_MM and gh_mm <= calib_item.DOT_MAX_DIAMETER_MM):
-                            b_tag = "SERAFINI_SCANNER_SHADOW_SPECK"
-                        elif (gw / max(1.0, gh)) < 0.6 and gh_mm <= calib_item.TINY_MAX_HEIGHT_MM:
-                            b_tag = "SERAFINI_DETACHED_DIACRITIC"
-                        elif gw_mm > 9.5:
-                            b_tag = "SERAFINI_WORD_JUNCTION_MERGE"
-                        else:
-                            b_tag = "SERAFINI_IRREGULAR_CURSIVE"
-                    else:
-                        if g_area_mm2 > 16.0 or gw_mm > 10.0 or gh_mm > 12.0 or g_item.get("paint_fraction", 0.0) > 0.35:
-                            b_tag = "ILLUSTRATION_BLEED"
-                        elif (gw_mm <= calib_item.DOT_MAX_DIAMETER_MM and gh_mm <= calib_item.DOT_MAX_DIAMETER_MM) or g_area_mm2 <= calib_item.DOT_MAX_AREA_MM2:
-                            b_tag = "PARCHMENT_FLAW_SPECK"
-                        elif (gw >= 2.2 * mean_width and gh >= 1.5 * mean_height) or g_area >= 2.8 * (mean_width * mean_height) or g_stk >= 3:
-                            b_tag = "SEGMENTATION_MERGE"
-                        elif g_area <= 0.28 * (mean_width * mean_height) or (gw <= 0.35 * mean_width and gh <= 0.6 * mean_height):
-                            b_tag = "SEGMENTATION_FRAGMENT"
-                        elif gw >= 1.8 * mean_width or gh >= 1.8 * mean_height:
-                            b_tag = "EXTREME_FLOURISH"
-                        else:
-                            b_tag = "HAPAX_ATYPICAL"
-                else:
-                    inlier_count += 1
-                    b_tag = "INLIER_CONFORMANT"
-
-                g_item["outlier_bin"] = b_tag
-                rejection_bins_counts[b_tag] = rejection_bins_counts.get(b_tag, 0) + 1
-
+            exemplar = c_glyphs[best_loc]
+            med_strokes_mm = self.extract_canonical_strokes_mm(exemplar, stroke_key=stroke_key)
             type_name = f"G{rank:02d}"
+            c_topo = exemplar.get("topology_group", "CORE_SCRIPT__CORE")
+            c_loops = int(exemplar.get("loop_count", 0))
 
-            # Tag all members with canonical type on requested field
-            for g in cluster_glyphs:
+            # Clean outlier tagging (distance threshold or > 2.5 MAD from cluster median)
+            med_d = float(np.median(dists))
+            mad_d = max(0.5, float(np.median(np.abs(dists - med_d))) * 1.4826)
+            thr = float(self.distance_threshold) if self.distance_threshold is not None else (med_d + 2.8 * mad_d)
+            inliers, outliers = 0, 0
+            rej_bins: Dict[str, int] = {"INLIER_CONFORMANT": 0}
+            for li, g in enumerate(c_glyphs):
                 g[tag_field] = type_name
+                g["medoid_distance"] = round(float(dists[li]), 3)
+                is_out = bool(dists[li] > thr) and (li != best_loc)
+                g["is_outlier"] = is_out
+                g["outlier_bin"] = "FEATURE_DISTANCE_OUTLIER" if is_out else "INLIER_CONFORMANT"
+                rej_bins[g["outlier_bin"]] = rej_bins.get(g["outlier_bin"], 0) + 1
+                if is_out:
+                    outliers += 1
+                else:
+                    inliers += 1
 
-            # Match with standard historical corpora (preserving reference_svg even for allographs)
-            if corpus_type.lower() == "seraphinianus":
-                corpus_match = CorpusCorrespondenceMatcher.match_serafini_archetype(
-                    archetype_id=type_name,
-                    mean_strokes=mean_strokes,
-                    mean_width=mean_width,
-                    mean_height=mean_height,
-                    frequency_rank=rank,
-                    cluster_glyphs=cluster_glyphs
-                )
-                code = corpus_match.get("serafini_code")
-                ref_svg_keep = corpus_match.get("reference_svg", "")
-                if code and code != "S-EMERGENT" and code in assigned_standard_codes:
-                    corpus_match = {
-                        "system": "Serafini Typology (1981) / Deri (2015)",
-                        "serafini_code": f"{code}-v{rank:02d}",
-                        "deri_equivalent": f"{corpus_match.get('deri_equivalent', 'S')}-v{rank:02d}",
-                        "bulik_equivalent": f"ω_{rank}",
-                        "name": f"{corpus_match.get('name', 'Cursive Archetype')} (Allograph {type_name})",
-                        "category": f"{corpus_match.get('category', 'Cursive')} [{cluster_loops} loop(s)]",
-                        "confidence_pct": corpus_match.get("confidence_pct", 75.0),
-                        "description": f"Morphologically homogeneous allograph ({cluster_topology}, {cluster_loops} topological loop(s)).",
-                        "reference_svg": ref_svg_keep
-                    }
-                elif code and code != "S-EMERGENT":
-                    assigned_standard_codes.add(code)
-            else:
-                corpus_match = CorpusCorrespondenceMatcher.match_voynich_archetype(
-                    archetype_id=type_name,
-                    mean_strokes=mean_strokes,
-                    mean_width=mean_width,
-                    mean_height=mean_height,
-                    frequency_rank=rank,
-                    cluster_glyphs=cluster_glyphs
-                )
-                eva_eq = corpus_match.get("eva_equivalent")
-                ref_svg_keep = corpus_match.get("reference_svg", "")
-                if eva_eq and eva_eq != "—" and eva_eq in assigned_standard_codes:
-                    corpus_match = {
-                        "system": "EVA / Currier / v101 / Voynichese",
-                        "eva_equivalent": f"{eva_eq} (allo)",
-                        "currier_equivalent": corpus_match.get("currier_equivalent", "—"),
-                        "v101_equivalent": corpus_match.get("v101_equivalent", "—"),
-                        "voynichese_equivalent": corpus_match.get("voynichese_equivalent", "—"),
-                        "name": f"{corpus_match.get('name', 'Scribal Grapheme')} ({type_name})",
-                        "category": f"{corpus_match.get('category', 'Grapheme')} [{cluster_loops} loop(s)]",
-                        "confidence_pct": corpus_match.get("confidence_pct", 75.0),
-                        "description": f"Topologically locked allograph of '{eva_eq}' ({cluster_topology}, {cluster_loops} loop(s)).",
-                        "reference_svg": ref_svg_keep
-                    }
-                elif eva_eq and eva_eq != "—":
-                    assigned_standard_codes.add(eva_eq)
+            # Up to 36 conformant sample instances sorted by ascending distance to medoid, interleaved across pages
+            by_page: Dict[str, List[int]] = {}
+            for li in np.argsort(dists):
+                li = int(li)
+                if not c_glyphs[li].get("is_outlier", False) or li == best_loc:
+                    by_page.setdefault(str(c_glyphs[li].get("page_id", "")), []).append(li)
+            picked: List[int] = [best_loc]
+            seen = {best_loc}
+            pkeys = sorted(by_page.keys())
+            ptrs = {pk: 0 for pk in pkeys}
+            while len(picked) < self.max_samples:
+                added = False
+                for pk in pkeys:
+                    while ptrs[pk] < len(by_page[pk]) and by_page[pk][ptrs[pk]] in seen:
+                        ptrs[pk] += 1
+                    if ptrs[pk] < len(by_page[pk]):
+                        li = by_page[pk][ptrs[pk]]
+                        ptrs[pk] += 1
+                        picked.append(li)
+                        seen.add(li)
+                        added = True
+                        if len(picked) >= self.max_samples:
+                            break
+                if not added:
+                    break
 
-            # Compute multi-scheme independent matches
-            multi_matches = CorpusCorrespondenceMatcher.match_all_schemes(
-                corpus_type=corpus_type,
-                archetype_id=type_name,
-                mean_strokes=mean_strokes,
-                mean_width=mean_width,
-                mean_height=mean_height,
-                frequency_rank=rank,
-                cluster_glyphs=cluster_glyphs
-            )
-
-            # Collect strictly conformant representative instances interleaved across pages (up to 36)
-            conformant_by_page: Dict[str, List[Dict[str, Any]]] = {}
-            for g in cluster_glyphs:
-                if g.get("is_outlier", False):
-                    continue
-                inst_rec = {
+            samples = []
+            for li in picked:
+                g = c_glyphs[li]
+                samples.append({
                     "glyph_id": g.get("glyph_id", ""),
                     "page_id": g.get("page_id", ""),
                     "line_id": g.get("line_id", ""),
@@ -1280,115 +695,77 @@ class GlyphCatalogue:
                     "polygon": g.get("polygon", []),
                     "width": int(g.get("width", 0)),
                     "height": int(g.get("height", 0)),
-                    "height_mm": float(g.get("height_mm", 0.0)) or round(scale_calib.px_to_mm(float(g.get("height", 0))), 2),
-                    "width_mm": float(g.get("width_mm", 0.0)) or round(scale_calib.px_to_mm(float(g.get("width", 0))), 2),
-                    "height_dmm": float(g.get("height_dmm", 0.0)) or round(scale_calib.px_to_tenths_mm(float(g.get("height", 0))), 1),
-                    "width_dmm": float(g.get("width_dmm", 0.0)) or round(scale_calib.px_to_tenths_mm(float(g.get("width", 0))), 1),
-                    "area_mm2": float(g.get("area_mm2", 0.0)) or round(scale_calib.area_px2_to_mm2(float(g.get("area", 0))), 2),
-                    "stroke_count": int(len(g.get(stroke_key) or g.get("strokes", []))),
+                    "height_mm": float(g.get("height_mm", 0.0)),
+                    "width_mm": float(g.get("width_mm", 0.0)),
+                    "height_dmm": float(g.get("height_dmm", 0.0)),
+                    "width_dmm": float(g.get("width_dmm", 0.0)),
+                    "area_mm2": float(g.get("area_mm2", 0.0)),
+                    "stroke_count": len(g.get(stroke_key) or g.get("strokes", [])),
                     "loop_count": int(g.get("loop_count", 0)),
                     "topology_group": g.get("topology_group", ""),
                     "gesteme_sequence": g.get("gesteme_sequence", []),
                     "eva_char": g.get("eva_char", ""),
                     "crop_uri": g.get("crop_uri", ""),
-                    "svg_content": g.get("euler_svg_content", "") if stroke_key == "euler_strokes" else g.get("svg_content", g.get("ductus_svg", "")),
+                    "svg_content": g.get("svg_content", g.get("ductus_svg", "")),
                     "euler_svg_content": g.get("euler_svg_content", ""),
-                    "euler_stroke_count": int(g.get("euler_stroke_count", len(g.get("euler_strokes", [])))),
+                    "euler_stroke_count": int(g.get("euler_stroke_count", 0)),
                     "png_rel": g.get("png_rel", ""),
                     "svg_rel": g.get("svg_rel", ""),
-                    "is_outlier": False,
-                    "outlier_bin": "INLIER_CONFORMANT",
-                    "medoid_distance": g.get("medoid_distance", 0.0)
-                }
-                conformant_by_page.setdefault(inst_rec["page_id"], []).append(inst_rec)
-
-            # Round-robin across pages while keeping medoid-distance order within each page
-            sample_instances = []
-            page_queues = list(conformant_by_page.values())
-            q_idx = 0
-            while len(sample_instances) < 36 and any(page_queues):
-                if page_queues[q_idx]:
-                    sample_instances.append(page_queues[q_idx].pop(0))
-                q_idx = (q_idx + 1) % len(page_queues)
-                if all(len(q) == 0 for q in page_queues):
-                    break
-
-            # Fallback: if all strictly conformant instances were filtered out, preserve medoid exemplar
-            if not sample_instances and cluster_glyphs:
-                eg = exemplar_glyph
-                sample_instances.append({
-                    "glyph_id": eg.get("glyph_id", ""),
-                    "page_id": eg.get("page_id", ""),
-                    "line_id": eg.get("line_id", ""),
-                    "word_id": eg.get("word_id", ""),
-                    "bbox": [int(x) for x in eg.get("bbox", [0, 0, 0, 0])],
-                    "polygon": eg.get("polygon", []),
-                    "width": int(eg.get("width", 0)),
-                    "height": int(eg.get("height", 0)),
-                    "height_mm": float(eg.get("height_mm", 0.0)) or round(scale_calib.px_to_mm(float(eg.get("height", 0))), 2),
-                    "width_mm": float(eg.get("width_mm", 0.0)) or round(scale_calib.px_to_mm(float(eg.get("width", 0))), 2),
-                    "height_dmm": float(eg.get("height_dmm", 0.0)) or round(scale_calib.px_to_tenths_mm(float(eg.get("height", 0))), 1),
-                    "width_dmm": float(eg.get("width_dmm", 0.0)) or round(scale_calib.px_to_tenths_mm(float(eg.get("width", 0))), 1),
-                    "area_mm2": float(eg.get("area_mm2", 0.0)) or round(scale_calib.area_px2_to_mm2(float(eg.get("area", 0))), 2),
-                    "stroke_count": int(len(eg.get(stroke_key) or eg.get("strokes", []))),
-                    "loop_count": int(eg.get("loop_count", 0)),
-                    "topology_group": eg.get("topology_group", ""),
-                    "eva_char": eg.get("eva_char", ""),
-                    "crop_uri": eg.get("crop_uri", ""),
-                    "svg_content": eg.get("euler_svg_content", "") if stroke_key == "euler_strokes" else eg.get("svg_content", eg.get("ductus_svg", "")),
-                    "euler_svg_content": eg.get("euler_svg_content", ""),
-                    "euler_stroke_count": int(eg.get("euler_stroke_count", len(eg.get("euler_strokes", [])))),
-                    "png_rel": eg.get("png_rel", ""),
-                    "svg_rel": eg.get("svg_rel", ""),
-                    "is_outlier": False,
-                    "outlier_bin": "INLIER_CONFORMANT",
-                    "medoid_distance": 0.0
+                    "is_outlier": bool(g.get("is_outlier", False)),
+                    "outlier_bin": g.get("outlier_bin", "INLIER_CONFORMANT"),
+                    "medoid_distance": float(g.get("medoid_distance", 0.0)),
+                    "hole_polygons": g.get("hole_polygons", []),
                 })
 
-            # Real empirical occurrence count across the processed glyphs (zero hardcoded multipliers)
-            corpus_freq = len(cluster_glyphs)
-            corpus_pct = round(corpus_freq / float(max(1, len(glyphs))) * 100.0, 2)
-            indexed_pages = sorted({str(g.get("page_id", "")) for g in cluster_glyphs if g.get("page_id")})
+            mean_h = round(float(np.mean([g.get("height", 20) for g in c_glyphs])), 1)
+            mean_w = round(float(np.mean([g.get("width", 20) for g in c_glyphs])), 1)
+            mean_s = round(float(np.mean([len(g.get(stroke_key) or g.get("strokes", [])) for g in c_glyphs])), 2)
+            if corpus_type.lower() == "seraphinianus":
+                c_match = self.correspondence_matcher.match_serafini_archetype(type_name, mean_s, mean_w, mean_h, rank, cluster_glyphs=c_glyphs)
+            else:
+                c_match = self.correspondence_matcher.match_voynich_archetype(type_name, mean_s, mean_w, mean_h, rank, cluster_glyphs=c_glyphs)
+            m_matches = self.correspondence_matcher.match_all_schemes(corpus_type, type_name, mean_s, mean_w, mean_h, rank, cluster_glyphs=c_glyphs)
+            pages = sorted({str(g.get("page_id", "")) for g in c_glyphs if g.get("page_id")})
 
             alphabet_entries.append({
                 "type_id": type_name,
                 "rank": rank,
                 "cluster_index": int(cluster_id),
                 "ductus_engine": "euler_bernoulli" if stroke_key == "euler_strokes" else "quill_40",
-                "frequency": corpus_freq,
-                "folio_frequency": len(cluster_glyphs),
-                "percentage": corpus_pct,
-                "indexed_pages": indexed_pages,
-                "page_count": len(indexed_pages),
-                "topology_group": cluster_topology,
-                "loop_count": cluster_loops,
-                "exemplar_id": exemplar_glyph.get("glyph_id", ""),
-                "exemplar_page_id": exemplar_glyph.get("page_id", ""),
-                "exemplar_bbox": [int(x) for x in exemplar_glyph.get("bbox", [0, 0, 0, 0])],
-                "exemplar_crop_uri": exemplar_glyph.get("crop_uri", ""),
-                "exemplar_png": exemplar_glyph.get("png_rel", ""),
-                "exemplar_svg": exemplar_glyph.get("svg_rel", ""),
-                "exemplar_svg_content": exemplar_glyph.get("svg_content", exemplar_glyph.get("ductus_svg", "")),
-                "exemplar_euler_svg_content": exemplar_glyph.get("euler_svg_content", ""),
-                "canonical_strokes_mm": medoid_strokes_mm,
-                "gesteme_sequence": exemplar_glyph.get("gesteme_sequence", []),
-                "mean_strokes": round(float(np.mean([len(g.get(stroke_key) or g.get("strokes", [])) for g in cluster_glyphs])), 2),
-                "mean_height": mean_height,
-                "mean_width": mean_width,
-                "mean_height_mm": float(exemplar_glyph.get("height_mm", 0.0)) or round(scale_calib.px_to_mm(mean_height), 2),
-                "mean_width_mm": float(exemplar_glyph.get("width_mm", 0.0)) or round(scale_calib.px_to_mm(mean_width), 2),
-                "mean_height_dmm": float(exemplar_glyph.get("height_dmm", 0.0)) or round(scale_calib.px_to_tenths_mm(mean_height), 1),
-                "mean_width_dmm": float(exemplar_glyph.get("width_dmm", 0.0)) or round(scale_calib.px_to_tenths_mm(mean_width), 1),
-                "inliers_count": inlier_count,
-                "outliers_count": outlier_count,
-                "outlier_ratio": round(outlier_count / max(1, len(cluster_glyphs)), 3),
-                "rejection_bins": rejection_bins_counts,
-                "corpus_match": corpus_match,
-                "corpus_matches": multi_matches,
-                "total_instances_count": corpus_freq,
-                "folio_instances_count": len(cluster_glyphs),
-                "all_instances": sample_instances,
-                "sample_instances": sample_instances
+                "frequency": len(c_glyphs),
+                "folio_frequency": len(c_glyphs),
+                "percentage": round(len(c_glyphs) / float(max(1, len(glyphs))) * 100.0, 2),
+                "indexed_pages": pages,
+                "page_count": len(pages),
+                "topology_group": c_topo,
+                "loop_count": c_loops,
+                "exemplar_id": exemplar.get("glyph_id", ""),
+                "exemplar_page_id": exemplar.get("page_id", ""),
+                "exemplar_bbox": [int(x) for x in exemplar.get("bbox", [0, 0, 0, 0])],
+                "exemplar_crop_uri": exemplar.get("crop_uri", ""),
+                "exemplar_png": exemplar.get("png_rel", ""),
+                "exemplar_svg": exemplar.get("svg_rel", ""),
+                "exemplar_svg_content": exemplar.get("svg_content", exemplar.get("ductus_svg", "")),
+                "exemplar_euler_svg_content": exemplar.get("euler_svg_content", ""),
+                "canonical_strokes_mm": med_strokes_mm,
+                "gesteme_sequence": exemplar.get("gesteme_sequence", []),
+                "mean_strokes": round(float(np.mean([len(g.get(stroke_key) or g.get("strokes", [])) for g in c_glyphs])), 2),
+                "mean_height": mean_h,
+                "mean_width": mean_w,
+                "mean_height_mm": float(exemplar.get("height_mm", 0.0)) or round(scale_calib.px_to_mm(mean_h), 2),
+                "mean_width_mm": float(exemplar.get("width_mm", 0.0)) or round(scale_calib.px_to_mm(mean_w), 2),
+                "mean_height_dmm": float(exemplar.get("height_dmm", 0.0)) or round(scale_calib.px_to_tenths_mm(mean_h), 1),
+                "mean_width_dmm": float(exemplar.get("width_dmm", 0.0)) or round(scale_calib.px_to_tenths_mm(mean_w), 1),
+                "inliers_count": inliers,
+                "outliers_count": outliers,
+                "outlier_ratio": round(outliers / max(1, len(c_glyphs)), 3),
+                "rejection_bins": rej_bins,
+                "corpus_match": c_match,
+                "corpus_matches": m_matches,
+                "total_instances_count": len(c_glyphs),
+                "folio_instances_count": len(c_glyphs),
+                "all_instances": samples,
+                "sample_instances": samples,
             })
 
         return {
@@ -1402,27 +779,15 @@ class GlyphCatalogue:
         self,
         glyphs: List[Dict[str, Any]],
         corpus_type: str = "voynich",
-        scale_calib: Optional[MetricScaleCalibration] = None
+        scale_calib: Optional[MetricScaleCalibration] = None,
     ) -> Dict[str, Any]:
-        """
-        Builds two independent Canonical Alphabets on the exact same glyphs:
-        1. `alphabet`: clustered using Quill 40° / Ribbon kinematics + DINOv2 + topology.
-        2. `euler_alphabet`: clustered using Euler-Bernoulli skeleton graph kinematics + DINOv2 + topology.
-        """
-        quill_cat = self.build_catalogue(
-            glyphs, corpus_type=corpus_type, scale_calib=scale_calib,
-            stroke_key="strokes", tag_field="canonical_type"
-        )
-        euler_cat = self.build_catalogue(
-            glyphs, corpus_type=corpus_type, scale_calib=scale_calib,
-            stroke_key="euler_strokes", tag_field="euler_canonical_type"
-        )
+        quill_cat = self.build_catalogue(glyphs, corpus_type=corpus_type, scale_calib=scale_calib, stroke_key="strokes", tag_field="canonical_type")
+        euler_cat = self.build_catalogue(glyphs, corpus_type=corpus_type, scale_calib=scale_calib, stroke_key="euler_strokes", tag_field="euler_canonical_type")
         quill_cat["euler_alphabet"] = euler_cat.get("alphabet", [])
         quill_cat["euler_alphabet_size"] = len(quill_cat["euler_alphabet"])
         return quill_cat
 
-    def export_catalogue_json(self, catalogue: Dict[str, Any], output_path: Path):
-        """Exports the canonical alphabet catalogue as a clean JSON file."""
+    def export_catalogue_json(self, catalogue: Dict[str, Any], output_path: Path) -> None:
         output_path.parent.mkdir(parents=True, exist_ok=True)
         with open(output_path, "w", encoding="utf-8") as f:
             json.dump(catalogue, f, indent=2, ensure_ascii=False)

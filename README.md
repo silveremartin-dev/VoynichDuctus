@@ -303,19 +303,19 @@ In Panel 4 of the Explorer, the number of physical components $N$ extracted insi
 Every execution of `scripts/build_dynamic_grand_explorer.py` dynamically recomputes and injects the exact corpus counts and `BenchmarkSuite` diagnostics from `data/processed/atlas_dataset/` into both `grand_glyph_explorer.html` and the block below (zero hardcoded statistics):
 
 <!-- LIVE_CORPUS_STATS_START -->
-*Auto-synchronized from `data/processed/atlas_dataset/` on `2026-12-02 07:37:06` via `scripts/build_dynamic_grand_explorer.py`:*
+*Auto-synchronized from `data/processed/atlas_dataset/` on `2026-12-02 17:28:56` via `scripts/build_dynamic_grand_explorer.py`:*
 
 | Metric / Database Scope | Voynich Manuscript (Beinecke MS 408 · 225 mm) | Codex Seraphinianus (1981 · 350 mm) |
 | :--- | :--- | :--- |
-| **Indexed Dataset Pages (Canvas Stubs)** | **225** folios (37,601 words, 3,497 glyphs) | **371** pages (63,999 words, 11,016 glyphs) |
+| **Indexed Dataset Pages (Canvas Stubs)** | **225** folios (37,601 words, 4,526 glyphs) | **371** pages (63,999 words, 9,911 glyphs) |
 | **Active HD Reprocessed Set** | **5** HD folios (`f1r, f1v, f2r, f2v, f3r`) | **6** HD plates (`serafini_p011, serafini_p012, serafini_p013, serafini_p014, serafini_p016, serafini_p030`) |
-| **Processed Words & Glyphs (`ForgerWordDecomposer` v6)** | **575** words · **3,497** isolated glyphs | **1,132** words · **11,016** isolated glyphs |
-| **Live Canonical Alphabet Size (100% Coverage)** | **39** emergent archetypes | **30** emergent archetypes |
+| **Processed Words & Glyphs (`ForgerWordDecomposer` v6)** | **575** words · **4,526** isolated glyphs | **1,132** words · **9,911** isolated glyphs |
+| **Live Canonical Alphabet Size (100% Coverage)** | **43** emergent archetypes | **52** emergent archetypes |
 
 | Corpus / Seeded Control (`BenchmarkSuite`) | Evaluated Scope | $H_1$ (bits) | $H_2$ Cond. (bits) | Hurst $H$ (DFA) | LZMA Ratio | Markov Top-1 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Voynich (HD Ductus G-Tokens)** | 5 HD folios (575 words) | 4.80 | 4.36 | 0.710 | 0.230 | O1=16% / O2=38% |
-| **Codex Seraphinianus (Ribbon G-Tokens)** | 6 text pages (1132 words) | 4.47 | 4.18 | 0.710 | 0.180 | O1=18% / O2=26% |
+| **Voynich (HD Ductus G-Tokens)** | 5 HD folios (575 words) | 4.62 | 4.26 | 0.680 | 0.210 | O1=16% / O2=33% |
+| **Codex Seraphinianus (Ribbon G-Tokens)** | 6 text pages (1132 words) | 4.26 | 3.86 | 0.670 | 0.170 | O1=22% / O2=32% |
 | **Natural Latin Herbal (Control)** | Seeded baseline (573 words) | 4.04 | 3.27 | 0.860 | 0.200 | O1=22% / O2=48% |
 | **Timm Self-Citation (Baseline)** | Seeded baseline (573 words) | 3.18 | 2.29 | 0.600 | 0.130 | O1=38% / O2=65% |
 | **Rugg Cardan Grille (Baseline)** | Seeded baseline (573 words) | 3.73 | 2.38 | 0.700 | 0.280 | O1=37% / O2=47% |
