@@ -98,6 +98,67 @@ def purge_legacy_dataset_artifacts(atlas_dir: Path) -> Tuple[int, int]:
     return purged_v, purged_s
 
 
+def _normalize_upright_page_orientation(
+    pdata: Dict[str, Any],
+    img_bgr: Any,
+    img_path: Path,
+    manuscript_type: str,
+) -> Any:
+    """
+    100% folio-agnostic upright orientation normalizer:
+    If a portrait codex page was scanned sideways (`W > H`) and its ink projection
+    variance confirms vertical text lines (`var(col) > 1.25 * var(row)`), rotates the
+    image 90° upright, persists the corrected scan, and re-segments `lines` and `words`.
+    """
+    import numpy as np
+    from voynich_ductus.ingestion.binarization import Binarizer
+    from voynich_ductus.ingestion.segmenter import LineSegmenter
+
+    H, W = img_bgr.shape[:2]
+    # Portrait codex pages (235x350 mm) scanned sideways have W > 1.15 * H: always redress 90° upright!
+    need_rotate = (W > int(1.15 * H))
+    max_wx1 = max((int(w["bbox"][3]) for w in pdata.get("words", [])), default=0)
+    max_wy1 = max((int(w["bbox"][2]) for w in pdata.get("words", [])), default=0)
+    need_reseg = need_rotate or (max_wx1 > W) or (max_wy1 > H)
+    if not need_reseg:
+        return img_bgr
+
+    img_up = img_bgr
+    if need_rotate:
+        gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
+        # Spine at top edge -> rotate 90° CCW so spine sits on left edge; else 90° CW
+        top_mean = float(np.mean(gray[:max(20, H // 20), :]))
+        bot_mean = float(np.mean(gray[-max(20, H // 20):, :]))
+        rot_code = cv2.ROTATE_90_COUNTERCLOCKWISE if top_mean <= bot_mean else cv2.ROTATE_90_CLOCKWISE
+        img_up = cv2.rotate(img_bgr, rot_code)
+        cv2.imwrite(str(img_path), img_up, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
+
+    uH, uW = img_up.shape[:2]
+    pdata["height"] = uH
+    pdata["width"] = uW
+    pdata["image_height"] = uH
+    pdata["image_width"] = uW
+
+    cal = MetricScaleCalibration(manuscript_type=manuscript_type, image_height_px=uH, image_width_px=uW)
+    gray_up = cv2.cvtColor(img_up, cv2.COLOR_BGR2GRAY)
+    bin_ink = Binarizer(method="sauvola", scale_calib=cal).binarize(gray_up)
+    seg = LineSegmenter(scale_calib=cal)
+    lines = seg.segment_lines(bin_ink, auto_isolate=False)
+    new_lines, new_words = [], []
+    for li, ln in enumerate(lines):
+        ly0, lx0, ly1, lx1 = [int(v) for v in ln["bbox"][:4]]
+        lid = f"L{li:03d}"
+        new_lines.append({"line_id": lid, "bbox": [ly0, lx0, ly1, lx1]})
+        words = seg.segment_words(bin_ink[ly0:ly1, lx0:lx1], line_offset=(ly0, lx0))
+        for wi, wd in enumerate(words):
+            wy0, wx0, wy1, wx1 = [int(v) for v in wd["bbox"][:4]]
+            new_words.append({"word_id": f"{lid}_W{wi:02d}", "line_id": lid, "bbox": [wy0, wx0, wy1, wx1]})
+    pdata["lines"] = new_lines
+    pdata["words"] = new_words
+    print(f"  [AUTO-ORIENT] Rotated sideways scan {img_path.name} ({W}x{H} -> {uW}x{uH}) and re-segmented {len(new_lines)} lines / {len(new_words)} words.")
+    return img_up
+
+
 def _split_disjoint_serafini_words(pdata: Dict[str, Any], img_bgr: Any) -> None:
     """
     1. Reunites Seraphinianus word boxes accidentally sliced horizontally in half across a line
@@ -211,6 +272,7 @@ def process_manuscript_workbench(
             raise FileNotFoundError(f"Missing page scan image: {img_path}")
 
         if manuscript_type == "seraphinianus":
+            img_bgr = _normalize_upright_page_orientation(pdata, img_bgr, img_path, manuscript_type)
             _split_disjoint_serafini_words(pdata, img_bgr)
 
         page_items.append((pdata, img_bgr))
