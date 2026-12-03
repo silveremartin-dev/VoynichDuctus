@@ -45,8 +45,10 @@ Digital manuscript scans vary from $\approx 6.3\text{ px/mm}$ (1600 px Seraphini
 | **Scale Stratification Bands** | `TINY` $\le 1.3\text{ mm}$, `CORE`, `TALL` $\ge 2.6\text{–}3.4\text{ mm}$, `WIDE` $\ge 2.4\text{–}3.4\text{ mm}$ | Prevents diacritics from clustering with minims, or minims with tall gallows. |
 | **Macro / Non-Scribal Ceiling** | $\text{span} > 15.0\text{ mm}$ | Flags decorative initials/frames (`is_macro_non_scribal=True`) without inflating virtual nib width beyond $0.92\text{ mm}$. |
 
-### Binarization, Cavity Recovery & Disjoint Word Partitioning
-- **Natural-Scan Hysteresis Binarization (`Binarizer`, `GlyphSegmenter`)**: Sauvola adaptive thresholding ($4.1\text{ mm}$ window) always runs on the unenhanced `Natural` scan, paired with local ring-contrast cavity recovery (re-opening tight `'e'`/`'8'`/`'k'` eyes) and bounded 8-connected hysteresis ($0.45\text{ mm}$ halo) protecting enclosed interior holes (`core_holes`).
+### Ink Pre-Processing, Recto/Verso Bleed Removal & Codex-Specific Profiles
+- **Folio-Agnostic Recto/Verso Show-Through Subtraction (`RectoVersoBleedRemover`)**: On double-sided parchment codices (Voynich MS), automatically discovers the opposite side (`fNr ↔ fNv`), aligns the horizontally-flipped verso via centroid-initialized ECC affine registration (`leaf_iou ≈ 0.98–0.99`), estimates vellum translucency $\hat{\alpha} \in [0.14, 0.52]$ under $D_{\text{obs}} = D_r + \alpha (G_\sigma * D_v)$, and lifts verso bleed-through back toward local parchment luminance while gating off strong recto ink strokes.
+- **Voynich Iron-Gall Black Top-Hat Filtering**: Operates on native HD (`~14 px/mm`, zero upscaling) blue+green luminance with a morphological *Black Top-Hat* (`~1.1 mm`) to suppress broad parchment stains while keeping interior loop bowls open.
+- **Seraphinianus Low-DPI Upscaling & Upright Redressment**: Automatically rotates sideways 90° plates upright, splits disjoint words (`≥ 1.15 mm` gap), and applies `2×` bicubic upscaling + unsharp contrast on crops with `< 9 px/mm` so tight cursive `'e'` eyes open cleanly before skeletonization.
 - **Disjoint Spatial Word Partitioning (`SpatialWordPartitioner`)**: Geodesic Voronoi/watershed arbitration guarantees mutual spatial exclusivity across all words on a page ($M_{w_i} \cap M_{w_j} = \emptyset$, zero double-interpreted parchment).
 
 ---
@@ -85,12 +87,12 @@ Running `python scripts/autotune_ductus_loop.py --autotune` explores candidate p
 
 ## 6. Parameter-Free Emergent Alphabet, Forensic Profiling & Comparative Diagnostics
 
-1. **Kneedle-Fisher Emergent Alphabet (`GlyphCatalogue`)**: Post-`StandardScaler` fusion of kinematic ductus descriptors, logarithmic millimeter dimensions, and **16-D PCA of 768-D Meta DINOv2 ViT** embeddings, strictly partitioned by loop count (`0L / 1L / 2+L`) and scale band (`TINY / CORE / TALL / WIDE`), selecting alphabet size $K^*$ automatically at the Kneedle curvature elbow of the Fisher separation frontier ($\sim 41$ emergent Voynich archetypes vs. $\sim 56$ emergent Seraphinianus graphical archetypes).
+1. **Kneedle-Fisher Emergent Alphabet (`GlyphCatalogue`) & Closed-Loop Stage 3 (`ClosedLoopStage3Refiner`)**: Post-`StandardScaler` fusion of kinematic ductus descriptors, logarithmic millimeter dimensions, continuous signed winding & soft loop closure (zero rigid `0L / 1L / 2+L` pixel-hole walls), and **16-D PCA of 768-D Meta DINOv2 ViT** embeddings stratified strictly by physical scale band (`TINY / CORE / TALL / WIDE`), selecting alphabet size $K^*$ automatically at the Kneedle curvature elbow with `48×48` consensus medoids. A subsequent **Closed-Loop Analysis-by-Synthesis** pass optimizes local `(dx, dy, sx, sy)` registration & conservative reassignment (`Level A`, `+8%` IoU guard) plus 1D horizontal Viterbi DP word re-segmentation (`Level B`, `+3%` monotonic whole-word IoU gate) while preserving 100% of Stage 2 strokes.
 2. **Automated Five-Scribe Forensic Profiler (`codicology.py`)**: `get_davis_scribe_attribution` maps every folio (`f1r`–`f116v`) to Scribes 1–5, while `extract_davis_scribal_forensics` measures `[n]` bottom turn angles and leftward finial reach, `[k]`/`[f]` lifted straight crossbar ratios vs. bowed bars, and §5.2 `bridge-gallows` ligatures ($H \ge 3.0\text{ mm}, W \ge 5.2\text{ mm}$).
 3. **Comparative Information-Theoretic Findings (`BenchmarkSuite`)**:
-   - **Voynich MS** exhibits strong conditional entropy constraints, structured prefix-root-suffix morphology, and elevated DFA Hurst memory ($H \approx 0.77$), clearly separated from uniform noise.
-   - ***Codex Seraphinianus*** exhibits higher unigram and conditional entropy ($H_1 > 5.0\text{ bits}$, lower Markov predictability) characteristic of unconstrained asemic artistic variation, while preserving long-range thematic clustering ($H \approx 0.80$).
-   - *(Live synchronized corpus counts and `BenchmarkSuite` tables are dynamically updated in Section 9 of [`../README.md`](../README.md).)*
+   - **Voynich MS (5 HD folios)** exhibits structured conditional entropy ($H_1 \approx 5.52$, $H_2 \approx 4.84$) and persistent long-range recurrence memory ($H_{\text{DFA}} \approx 0.67$), clearly separated from uncorrelated uniform noise ($H_{\text{DFA}} \approx 0.47$, LZMA `0.63`).
+   - ***Codex Seraphinianus* (6 text pages)** exhibits $H_1 \approx 4.86$, $H_2 \approx 4.31$, and thematic recurrence ($H_{\text{DFA}} \approx 0.71$, LZMA `0.19`).
+   - *(Live synchronized corpus counts, Stage 3 IoU benchmarks, and honest scientific self-critique are maintained in Section 9 of [`../README.md`](../README.md).)*
 
 ---
 

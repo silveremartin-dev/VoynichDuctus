@@ -30,6 +30,7 @@ from voynich_ductus.embeddings.multimodel_pipeline import (
     enrich_corpus_forger,
 )
 from voynich_ductus.ingestion.metric_scale import MetricScaleCalibration
+from voynich_ductus.ingestion.recto_verso_bleed import RectoVersoBleedRemover
 
 
 VOYNICH_WORKBENCH_PAGES = ["f1r", "f1v", "f2r", "f2v", "f3r"]
@@ -275,6 +276,15 @@ def process_manuscript_workbench(
         if manuscript_type == "seraphinianus":
             img_bgr = _normalize_upright_page_orientation(pdata, img_bgr, img_path, manuscript_type)
             _split_disjoint_serafini_words(pdata, img_bgr)
+        elif manuscript_type == "voynich":
+            ppm_v = float(img_bgr.shape[0]) / 225.0
+            img_bgr, rv_meta = RectoVersoBleedRemover().remove_bleed_from_path(img_bgr, img_path, px_per_mm=ppm_v)
+            if rv_meta.get("applied"):
+                print(
+                    f"  [RECTO/VERSO] {pid} <- {rv_meta.get('opposite_folio')} "
+                    f"(leaf_iou={rv_meta.get('leaf_iou')}, alpha={rv_meta.get('alpha')}, "
+                    f"cleaned={rv_meta.get('bleed_pixels_cleaned')} px)"
+                )
 
         page_items.append((pdata, img_bgr))
         json_paths.append(jf)

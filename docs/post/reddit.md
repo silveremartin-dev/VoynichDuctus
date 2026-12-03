@@ -1,89 +1,60 @@
-# Reddit launch post — VoynichDuctus
+# Reddit post — VoynichDuctus (Clean-Room 3-Stage + Closed-Loop Update)
 
 ## Suggested subreddits
 
-- **r/MachineLearning**: requires the `[P]` tag in the title. The angle is unsupervised alphabet induction (DINOv2 + geometric features + density clustering) and offline-to-online handwriting derendering.
-- **r/voynich**: the core community. Expect expert pushback on EVA, segmentation and the statistics, which is exactly the feedback I need.
-- **r/DigitalHumanities**: computational paleography and reproducible tooling for manuscript studies.
-- **r/computervision**: binarization, skeletonization/stroke graphs, SIFT/RANSAC registration, stroke-order recovery.
-- **r/Paleography** (or r/linguistics, if the post is reframed around the information-theoretic diagnostics): scribal ductus, allographs, medieval hands.
+- **r/MachineLearning**: `[P]` tag — unsupervised alphabet induction (DINOv2 + physical-mm Bézier kinematics + closed-loop Analysis-by-Synthesis), offline-to-online derendering.
+- **r/voynich**: core community — critical feedback on EVA circularity, recto/verso show-through removal, and Voynich segmentation limits.
+- **r/DigitalHumanities** / **r/computervision** / **r/Paleography**: computational paleography, recto/verso bleed subtraction, and script-agnostic ductus analysis.
 
 ---
 
-**Title:** [P] VoynichDuctus: an open-source pipeline that analyzes the Voynich Manuscript from raw ink strokes instead of the EVA transliteration
+**Title:** [P] VoynichDuctus: an open-source digital paleography lab reconstructing scribal ductus and emergent alphabets directly from ink (Voynich MS & Codex Seraphinianus)
 
 ---
 
 Hi all,
 
-I've been working on an open-source Python pipeline called **VoynichDuctus** and I'd like some critical eyes on it.
+I've been building **VoynichDuctus**, an open-source Python laboratory for script-agnostic digital paleography, tested side-by-side on the **Voynich Manuscript** (*Beinecke MS 408*, 1404–1438) and Luigi Serafini's asemic ***Codex Seraphinianus*** (1981).
 
 ### Why
 
-Most computational work on the Voynich Manuscript (Beinecke MS 408, radiocarbon-dated 1404–1438) runs statistics on the **EVA transliteration**, an ASCII scheme from the 1990s. EVA has to make arbitrary calls, for example whether `ch`, `sh`, `cth` or `ckh` are one glyph or several, and whether two visually different forms count as the same letter. Statistics computed on EVA therefore partly measure those transcription decisions.
+Most computational work on the Voynich Manuscript runs statistics on the **EVA transliteration** (1990s ASCII scheme). EVA embeds human segmentation calls (`ch`, `sh`, `cth`, `aiin`) directly into the token stream. **VoynichDuctus** runs 100% blind to EVA/Currier/v101: it extracts physical pen trajectories in millimeters and induces an emergent canonical alphabet (`G01..Gnn`) directly from the ink.
 
-My question: what happens if you skip the transliteration and build tokens directly from the **physical strokes** on the page?
+### What the clean-room 3-Stage pipeline does
 
-### What it does
+1. **Stage 1 — Folio-Agnostic Ink Field & Word Envelopes**:
+   - **Voynich (`225 mm` folio scale, native ~14 px/mm HD)**: Automatic **Recto/Verso Show-Through Subtraction** (`fNr ↔ fNv`, centroid-initialized ECC affine registration with `leaf_iou ≈ 0.99`, vellum translucency estimation) + iron-gall blue+green *Black Top-Hat* (`~1.1 mm`) anti-stain filtering.
+   - **Codex Seraphinianus (`350 mm` plate scale)**: Automatic 90° upright redressment of sideways scans, word-gap splitting (`≥ 1.15 mm`), and `2×` bicubic upscaling on low-DPI (`< 9 px/mm`) crops so tight cursive `'e'` loops open naturally.
+2. **Stage 2 — Dual-Engine Physical-mm Ductus Extraction**:
+   - **Voynich**: 40° beveled goose quill (`0.45 mm` nominal, `0.65 mm` max nib, 1–4 strokes/glyph with pen lifts).
+   - **Seraphinianus**: Continuous left-to-right monoline cursive ribbon with **tangent-continuous Hierholzer Eulerian crossing traversal** (smooth figure-8 `L+Z` loops) and arc-length-proportional sampling.
+   - Side-by-side comparative **Euler-Bernoulli topological skeleton** (`cv2.approxPolyDP`) on every glyph.
+3. **Stage 3 — Parameter-Free Emergent Alphabet + Closed-Loop Analysis-by-Synthesis**:
+   - Post-scaled **16-D PCA DINOv2 + continuous winding & millimeter kinematics** clustered via parameter-free **Kneedle-Fisher Ward clustering** with `48×48` consensus medoids.
+   - **Closed-Loop Refinement (`ClosedLoopStage3Refiner`)**: Level A local `(dx, dy, sx, sy)` registration & conservative reassignment (`+8%` IoU guard) + Level B 1D Viterbi DP word re-segmentation (`+3%` monotonic whole-word IoU gate, 100% lossless Stage 2 stroke preservation).
+4. **Interactive Explorer & Diagnostics**:
+   - Standalone 4-panel HTML workbench (`Scan` | `Continuous Bézier Ductus` | `Closed-Loop Canonical Gxx Rewrite`), `BenchmarkSuite` ($H_1, H_2$, DFA Hurst $H$, LZMA, Markov vs. 15th-c. Latin herbal, Timm self-citation, Rugg Cardan grille, and uniform noise), and **74 pytest tests**.
 
-The pipeline has 6 decoupled stages. Each one can be called from Python or from a CLI:
+### Quantitative Results (11-Page HD Verification Batch)
 
-1. **Ingestion**: Yale IIIF scans, local adaptive binarization (Sauvola, Wolf-Jolion, Niblack), line and word segmentation. SIFT/RANSAC affine registration maps existing word-level coordinates (Voynichese project, Apache-2.0) onto the Yale HD scans for all 225 folios.
-2. **Vectorization (offline-to-online derendering)**: I compare 5 approaches:
-   - a physical broad-nib model (40° nib angle, stroke width `w(θ) = (W − w0)·|sin(θ − 40°)| + w0`, run on distance-transform ridges);
-   - a deterministic medial-axis + NetworkX stroke graph, with junctions resolved by minimum bending energy (`Σ(1 − cos Δθ)`) and right-handed scribal priors (top-left touchdown, CCW bowls);
-   - a small U-Net "scribal flow" model trained on synthetic plates;
-   - DINOv2 ViT embeddings;
-   - an adapter for Google InkSight, which falls back to the geometric pipeline when PyTorch/GPU isn't available.
-3. **Embeddings**: 16-D geometric descriptors (tortuosity, aspect ratio, entry/exit tangents, orientation histograms) concatenated with DINOv2 features. I added DINOv2 because the hand-crafted features alone collapsed visually different glyphs into the same cluster.
-4. **Clustering**: density clustering into emergent archetypes (`G01`…), with an outlier quarantine bin for parchment flaws, illustration bleed and hapax forms. Glyphs are aligned with EVA labels so allographs can be tracked (for example two physically distinct forms of EVA `a`).
-5. **Diagnostics**: Shannon H1, conditional H2, Hurst exponent via DFA, gzip/bz2/LZMA compression ratios, and order-1/2/3 Markov determinism.
-6. **Generators / baselines**: a Torsten Timm-style self-citation generator, a Gordon Rugg-style Cardan grille, an authentic 15th-c. Latin herbal text, and uniform noise. All are deterministic given a seed.
+| Corpus | Emergent Alphabet | Stage 3 Whole-Word IoU (Before → After Closed-Loop) | Recall / Precision | $H_1$ / $H_2$ | Hurst $H$ (DFA) | LZMA |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Voynich (`f1r` / 5 HD folios)** | 52 archetypes | `44.79%` → **`57.60%`** (`+12.81 pts`) | `74.8%` / `71.3%` | `5.52` / `4.84` | `0.67` | `0.25` |
+| **Seraphinianus (`p011` / 6 plates)** | 45 archetypes | `29.35%` → **`43.99%`** (`+14.64 pts`, +50% rel.) | `64.9%` / `58.3%` | `4.86` / `4.31` | `0.71` | `0.19` |
+| **Uniform Noise (Control)** | — | — | — | `4.69` / `4.51` | `0.47` | `0.63` |
 
-I also run the same pipeline on the **Codex Seraphinianus** (a known asemic script) as a reference. No Seraphinianus page images are distributed, only derived vector/coordinate JSON.
+*(No Seraphinianus raster scans are distributed in the repo — only derived vector/coordinate JSONs.)*
 
-### Scale
+### Honest Self-Critique (What Worked & What Still Fails)
 
-From the batch run (Cloud Run Jobs):
-- Voynich: 225/225 folios, **200,272 glyphs**, 35 archetypes
-- Seraphinianus: 371/371 pages, **5,258 glyphs**, 55 archetypes
-- An interactive standalone HTML explorer (deep zoom, word/glyph overlays, 5-way vectorizer comparison per glyph, archetype browser)
-- 52 pytest tests
-
-### Results so far (1,387 tokens per corpus)
-
-| Corpus | H1 | H2 (cond.) | Hurst (DFA) | LZMA/gzip | Markov top-1 (order 2) |
-|---|---|---|---|---|---|
-| Voynich, EVA | 3.80 | 2.31 | 0.591 | 0.354 | 50.46% |
-| Voynich, ductus tokens | 2.89 | 1.25 | 0.570 | 0.158 | 70.49% |
-| Seraphinianus, ductus tokens | 3.14 | 2.15 | 0.915 | 0.311 | 48.98% |
-| Latin herbal (control) | 4.04 | 3.27 | 0.850 | 0.070 | 47.02% |
-| Timm self-citation | 3.18 | 2.43 | 0.571 | 0.079 | 62.64% |
-| Rugg Cardan grille | 3.74 | 2.40 | 0.741 | 0.195 | 45.61% |
-| Uniform noise | 4.70 | 4.63 | 0.874 | 0.627 | 20.78% |
-
-What I'm comfortable saying:
-- Neither Voynich token stream looks like uncorrelated noise. The noise baseline barely drops from H1 to H2 (4.70 → 4.63).
-- Changing the tokenization from EVA to ductus tokens changes the statistics a lot. In particular, order-2 Markov determinism goes from ~50% to ~70%. In other words, conclusions drawn from EVA depend on the tokenization.
-
-### What this is NOT / known limitations
-
-- **It is not a decipherment or a translation**, and I make no claim about meaning.
-- **The rule-based "diagnosis" label is not reliable yet.** In the same benchmark it labels the *authentic Latin control* as "Timm self-citation", the Timm generator as "Cardan grid", and the Rugg generator as "Timm". So I don't treat its label for the Voynich ductus tokens ("Cardan grid") as evidence of anything.
-- 1,387 tokens per corpus is small, and Hurst estimates on short series are noisy. One example: the uniform noise baseline gets H ≈ 0.87, where you would expect about 0.5. That points to a problem with my DFA setup or the series construction, and I still need to debug it.
-- Some numbers in older internal reports come from earlier runs and don't match the table above. The README table is the current one.
-- The ductus tokens are lower-entropy partly *because* my segmentation merges cursive sequences (e.g. `aiin`) and because of the number of clusters. The tokenization itself is a modeling choice, just a different one from EVA.
-- Stroke order is inferred using priors (a right-handed 15th-c. scribe), not observed.
-
-### Feedback I'm looking for
-
-- Paleographers: are the ductus priors (nib angle, loop direction, minim splitting) reasonable for this hand?
-- Stats/ML people: better ways to compare token streams of different alphabet sizes (e.g. normalized entropies, controlled-vocabulary resampling), and a sound DFA setup for short symbolic series.
-- Voynich researchers: glyph segmentation errors you spot in the explorer, especially around gallows and benches.
-- Anyone: tell me which baselines are missing.
+- **No decipherment or translation claims** — strictly geometric & information-theoretic measurements.
+- **Seraphinianus Stage 2 & 3 worked surprisingly well**: Stage 2 reproduces Serafini's cursive loops faithfully, and closed-loop Stage 3 produces visually recognizable canonical text.
+- **Voynich Stage 3 is still noisy compared to a human paleographer**: heavy parchment degradation and residual over-segmentation (`~6.95` glyphs/word vs `~5.0–5.5` EVA chars) still fragment words, and greedy positional EVA concordance over-assigns `'o'` to impure clusters.
+- **Low-DPI plugged loops flatten to bars** (e.g., tiny `1 mm` double-`'e'` with zero interior white pixels become horizontal bars under medial-axis skeletonization).
+- **Next horizon**: replacing open-loop binarization + Ward clustering with end-to-end **differentiable template learning** (*The Learnable Typewriter* / DTI-Sprites) directly on grayscale word images.
 
 Repo (MIT): https://github.com/silveremartin-dev/VoynichDuctus
 
-Thanks for reading. I'm happy to be told where I'm wrong.
+Critical feedback from paleographers, CV/ML researchers, and Voynich analysts is very welcome!
 
 — Silvère Martin-Michiellot

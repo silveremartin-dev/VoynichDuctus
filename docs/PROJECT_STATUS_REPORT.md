@@ -22,10 +22,10 @@ To avoid scattered or overlapping files, all project documentation is consolidat
 
 | Stage / Package | Key Modules & Classes | Operational Role |
 | :--- | :--- | :--- |
-| **1. `ingestion/`** | `metric_scale.py` (`MetricScaleCalibration`)<br>`binarization.py` (`Binarizer`)<br>`spatial_partitioner.py` (`SpatialWordPartitioner`)<br>`glyph_segmenter.py` (`GlyphSegmenter`)<br>`codicology.py` (Singulions + Davis 5 Scribes)<br>`image_registration.py` (`MultimodalFolioAligner`) | Physical `mm`/`dmm` calibration across DPIs; Sauvola + ring-contrast cavity recovery + hole-safe hysteresis; Voronoi disjoint word masks; MST word envelopes & `evenodd` loop holes; SIFT/RANSAC HD registration; Layfield-Davis (2026) Singulion order & Lisa Fagin Davis (2022) 5-Scribe registry + forensic `[n]`/`[k]`/`[f]`/`bridge-gallows` profiler. |
-| **2. `vectorizer/`** | `forger_word_engine.py` (`ForgerWordEngine`)<br>`calligraphic_tracker.py` (`CalligraphicVectorizer`)<br>`calibrated_ductus_params.json`<br>`skeleton.py`, `stroke_graph.py`, `junction_resolver.py`<br>`export_format.py` (`VectorExporter`) | **Causal `forger_bezier_mm_v6` engine**: 1-pass left-to-right Bézier quill pursuit directly on continuous grayscale word envelopes `I_ink(y, x)` with collinear ink-residual subtraction (`ForgerWordEngine`), 40° beveled goose quill on Voynich & tangent-guided Chinese-Postman cursive tour + $C^1$ trochoid micro-loops on Seraphinianus, comparative Euler-Bernoulli skeleton, and physical-scale variable-width ribbon SVG export. |
+| **1. `ingestion/`** | `metric_scale.py` (`MetricScaleCalibration`)<br>`recto_verso_bleed.py` (`RectoVersoBleedRemover`)<br>`binarization.py` (`Binarizer`)<br>`spatial_partitioner.py` (`SpatialWordPartitioner`)<br>`glyph_segmenter.py` (`GlyphSegmenter`)<br>`codicology.py` (Singulions + Davis 5 Scribes)<br>`image_registration.py` (`MultimodalFolioAligner`) | Physical `mm`/`dmm` calibration across DPIs; folio-agnostic **Recto/Verso Show-Through Subtraction** (`r <-> v` ECC affine registration + vellum translucency estimation); iron-gall Black Top-Hat stain filtering; Voronoi disjoint word masks; SIFT/RANSAC HD registration; Layfield-Davis (2026) Singulion order & Lisa Fagin Davis (2022) 5-Scribe registry. |
+| **2. `vectorizer/`** | `forger_word_engine.py` (`ForgerWordEngine`)<br>`calligraphic_tracker.py` (`CalligraphicVectorizer`)<br>`calibrated_ductus_params.json`<br>`skeleton.py`, `stroke_graph.py`, `junction_resolver.py`<br>`export_format.py` (`VectorExporter`) | **Clean-room `forger_bezier_mm_v6` engine**: Voynich 40° beveled goose quill (`0.65 mm` max nib, 1–4 strokes/letter, iron-gall Black Top-Hat); Seraphinianus continuous left-to-right cursive ribbon (`2×` bicubic upscaling on `< 9 px/mm` crops, arc-length-proportional sampling, tangent-continuous Hierholzer Eulerian crossings); comparative Euler-Bernoulli skeleton (`cv2.approxPolyDP`), and physical-scale variable-width ribbon SVG export. |
 | **3. `embeddings/`** | `word_decomposition.py` (`ForgerWordDecomposer`, `WordScribalEncoder`)<br>`multimodel_pipeline.py` (`enrich_corpus_forger`, `enrich_page_multimodel`)<br>`geometric_features.py` | Causal Word-Ductus-First word decomposition (`ForgerWordDecomposer`) and corpus-level enrichment (`enrich_corpus_forger`), partitioning contested crossing ink pixels strictly by stroke distance without premature vertical pixel slicing. |
-| **4. `clustering/`** | `forger_glyph_composer.py` (`ForgerGlyphComposer`)<br>`glyph_catalogue.py` (`GlyphCatalogue`)<br>`corpus_matcher.py` (`CorpusCorrespondenceMatcher`)<br>`tokenizer.py` (`StrokeTokenizer`) | Two-tier induction: (1) elementary **Gestemes (`M01..Mnn`)** + Occam's Razor benched-gallows disentanglement (`cth -> ch + t`) + corpus spatial BPE/MDL composition; (2) **Canonical Glyph Archetypes (`G01..Gnn`)** via Continuous Bézier Winding + Fixed-MM Canvas + 16-D PCA DINOv2 + **Generative Substitutability Split/Merge Gate** (eliminating `0L/1L` duplicate archetypes and exporting `canonical_strokes_mm` for Full-Page Forger Retro-Writing). |
+| **4. `clustering/`** | `forger_glyph_composer.py` (`ForgerGlyphComposer`)<br>`glyph_catalogue.py` (`GlyphCatalogue`)<br>`closed_loop_refiner.py` (`ClosedLoopStage3Refiner`)<br>`corpus_matcher.py` (`CorpusCorrespondenceMatcher`)<br>`tokenizer.py` (`StrokeTokenizer`) | Two-tier induction + closed-loop refinement: (1) elementary **Gestemes (`M01..Mnn`)** + Occam's Razor benched-gallows disentanglement (`cth -> ch + t`) + half-letter reunion (`≤ 0.36 mm` or X-overlap); (2) **Canonical Archetypes (`G01..Gnn`)** via Continuous Bézier Winding + DINOv2 16-D PCA + `48×48` consensus medoids; (3) **Closed-Loop Analysis-by-Synthesis (`ClosedLoopStage3Refiner`)**: Level A local `(dx, dy, sx, sy)` registration & conservative reassignment (`+8%` guard) + Level B 1D Viterbi DP word re-segmentation (`+3%` monotonic gate). |
 | **5. `diagnostics/`** | `entropy.py`, `memory_dfa.py`, `compression.py`, `markov_fsa.py`, `benchmark_suite.py` | Shannon $H_1 / H_2$, DFA Hurst exponent $H$, LZMA/gzip/bz2 Kolmogorov ratios, Order-1/2/3 Markov transition determinism, and automated `BenchmarkSuite` evaluation. |
 | **6. `generators/` & `models/`** | `timm_self_citation.py`, `rugg_cardan.py`, `baselines.py`, `seraphinianus.py`, `scribal_trainer.py` | Seeded deterministic synthetic controls (Timm self-citation, Rugg Cardan grille, 15th-c. Latin herbal, uniform noise) and BnF Gallica medieval scribal calibration trainer. |
 
@@ -33,11 +33,12 @@ To avoid scattered or overlapping files, all project documentation is consolidat
 
 ## 3. Operational Scripts & Common Workflows (`scripts/`)
 
-### A. Run the Clean-Slate 11-Page Forger Workbench (Recommended Fast Workflow — ~2–3 min)
-Run the causal `forger_bezier_mm_v6` pipeline across the 5 Voynich HD folios (`f1r..f3r`) and 6 Codex Seraphinianus pages (`serafini_p002..p010, p030`), purging any legacy pre-Forger glyphs and inducing fresh Gesteme (`Mxx`) + Canonical Archetype (`Gxx`) catalogues from scratch:
+### A. Run the Clean-Slate 11-Page Forger Workbench (Recommended Fast Workflow)
+Run the clean-room `forger_bezier_mm_v6` + Closed-Loop Stage 3 pipeline across the 5 Voynich HD folios (`f1r..f3r`, with automatic `r <-> v` bleed-through subtraction) and 6 Codex Seraphinianus pages (`serafini_p011, p012, p013, p014, p016, p030`, with automatic 90° upright redressment & `2×` low-DPI upscaling):
 
 ```bash
 python scripts/run_forger_workbench.py
+python scripts/measure_stage3_reconstruction.py
 python scripts/build_dynamic_grand_explorer.py --skip-catalogue
 ```
 
@@ -62,7 +63,7 @@ python scripts/build_dynamic_grand_explorer.py
 # Launch http://localhost:8000/grand_glyph_explorer.html (or double-click launch_explorer.bat on Windows)
 python data/processed/atlas_dataset/serve_multithreaded.py
 
-# Run all 68 deterministic unit & integration tests
+# Run all deterministic unit & integration tests (74+ tests)
 pytest tests/ -v
 ```
 
