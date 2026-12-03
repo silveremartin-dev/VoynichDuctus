@@ -728,8 +728,85 @@ class CalligraphicVectorizer:
             elif tour_pts[-1][1] < tour_pts[0][1]:
                 tour_pts.reverse()
 
+        if not is_vertical and not is_macro and len(tour_pts) >= 8:
+            tour_pts = self._recover_plugged_serafini_loops(tour_pts, comp_mask, ppm)
+
         p_w = self._parameterize_stroke(tour_pts, dist_map, ppm, is_serafini=True, is_macro=is_macro)
         return self._wrap_serafini_stroke(p_w, ppm, is_macro)
+
+    @staticmethod
+    def _recover_plugged_serafini_loops(
+        tour_pts: List[Tuple[float, float]],
+        comp_mask: np.ndarray,
+        ppm: float,
+    ) -> List[Tuple[float, float]]:
+        """Piste 3: Recovers plugged tiny cursive loops from external upper-silhouette thickness."""
+        H, W = comp_mask.shape[:2]
+        N = len(tour_pts)
+        arr = np.asarray(tour_pts, dtype=np.float64)
+        ys, xs = arr[:, 0], arr[:, 1]
+
+        up_reach = np.zeros(N, dtype=np.float64)
+        top_y_arr = ys.copy()
+
+        for i in range(2, N - 2):
+            dx = xs[i + 2] - xs[i - 2]
+            dy = ys[i + 2] - ys[i - 2]
+            if dx <= 0.25 * ppm or abs(dy) > 0.70 * dx:
+                continue
+            xi = int(round(xs[i]))
+            yi = int(round(ys[i]))
+            if not (0 <= xi < W and 0 <= yi < H):
+                continue
+            # Walk upward inside contiguous ink silhouette to find true upper contour
+            y_t = yi
+            while y_t > 0 and comp_mask[y_t - 1, xi]:
+                y_t -= 1
+            reach_mm = float(yi - y_t) / max(1e-4, ppm)
+            if not (0.52 <= reach_mm <= 1.65):
+                continue
+            # Ensure no existing skeleton loop already visits this upper ink bump
+            near_x = np.abs(xs - xs[i]) <= 0.45 * ppm
+            above = ys <= (ys[i] - 0.35 * ppm)
+            if np.any(near_x & above):
+                continue
+            up_reach[i] = reach_mm
+            top_y_arr[i] = float(y_t)
+
+        if not np.any(up_reach > 0.0):
+            return tour_pts
+
+        # Pick non-overlapping local maxima of upper-silhouette thickness (>= 0.85 mm apart in X)
+        min_sep_px = 0.85 * ppm
+        cand_idx = [i for i in range(2, N - 2) if up_reach[i] > 0.0]
+        cand_idx.sort(key=lambda i: -up_reach[i])
+        peaks: List[int] = []
+        for idx in cand_idx:
+            if all(abs(xs[idx] - xs[p]) >= min_sep_px for p in peaks):
+                peaks.append(idx)
+        if not peaks:
+            return tour_pts
+        peak_set = set(peaks)
+
+        out_pts: List[Tuple[float, float]] = []
+        for i in range(N):
+            out_pts.append((float(ys[i]), float(xs[i])))
+            if i in peak_set:
+                yc = float(ys[i])
+                xc = float(xs[i])
+                y_apex = min(yc - 0.35 * ppm, float(top_y_arr[i]) + 0.14 * ppm)
+                h_loop = max(0.35 * ppm, yc - y_apex)
+                rx = min(0.32 * ppm, 0.42 * h_loop)
+                cy_l = yc - 0.50 * h_loop
+                ry_l = 0.50 * h_loop
+                # Smooth CCW cursive 'e' loop: right-up -> apex -> left-down -> cross baseline
+                angles = np.linspace(math.pi * 0.5, -math.pi * 1.5, 9)[1:-1]
+                for ang in angles:
+                    ly = cy_l + ry_l * math.sin(ang)
+                    lx = xc + rx * math.cos(ang)
+                    out_pts.append((float(ly), float(lx)))
+                out_pts.append((yc, xc + 0.12 * ppm))
+        return out_pts
 
     def _wrap_serafini_stroke(
         self,

@@ -144,16 +144,36 @@ def _register_flipped_verso(
     return warped_verso, meta
 
 
+def _estimate_parchment_background(luma: np.ndarray, grid_h: int = 8, grid_w: int = 6) -> np.ndarray:
+    """Estimates smooth low-frequency parchment luminance without swallowing large painted illustrations."""
+    H, W = luma.shape[:2]
+    # Global parchment baseline from bright pixels (excluding black scanner borders)
+    valid_global = luma[luma > 55.0]
+    global_bg = float(np.percentile(valid_global, 82)) if valid_global.size > 100 else 200.0
+
+    bg_grid = np.full((grid_h, grid_w), global_bg, dtype=np.float32)
+    ys = np.linspace(0, H, grid_h + 1, dtype=int)
+    xs = np.linspace(0, W, grid_w + 1, dtype=int)
+    for r in range(grid_h):
+        for c in range(grid_w):
+            patch = luma[ys[r] : ys[r + 1], xs[c] : xs[c + 1]]
+            bright = patch[patch > 55.0]
+            if bright.size > 100:
+                # 82nd percentile ignores both ink strokes AND large painted leaves
+                bg_grid[r, c] = max(global_bg - 25.0, float(np.percentile(bright, 82)))
+    return cv2.resize(bg_grid, (W, H), interpolation=cv2.INTER_CUBIC)
+
+
 class RectoVersoBleedRemover:
     """Removes verso show-through ink from parchment scans using the opposite folio side."""
 
     def __init__(
         self,
         alpha_min: float = 0.14,
-        alpha_max: float = 0.52,
-        verso_ink_thresh: float = 24.0,
-        recto_protect_ratio: float = 1.85,
-        recto_strong_thresh: float = 40.0,
+        alpha_max: float = 0.55,
+        verso_ink_thresh: float = 22.0,
+        recto_protect_ratio: float = 1.80,
+        recto_strong_thresh: float = 42.0,
     ) -> None:
         self.alpha_min = float(alpha_min)
         self.alpha_max = float(alpha_max)
@@ -174,14 +194,11 @@ class RectoVersoBleedRemover:
             reg_meta["reason"] = "low_leaf_iou"
             return recto_bgr, reg_meta
 
-        # Local parchment background via large morphological closing (~3.5 mm)
-        k_bg = max(15, int(round(3.5 * px_per_mm)) | 1)
-        kern = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_bg, k_bg))
-
+        # Low-frequency parchment background (preserves large painted verso illustrations in dark_v!)
         L_r = _iron_gall_luma(recto_bgr)
         L_v = _iron_gall_luma(warped_verso)
-        bg_r = cv2.morphologyEx(L_r, cv2.MORPH_CLOSE, kern)
-        bg_v = cv2.morphologyEx(L_v, cv2.MORPH_CLOSE, kern)
+        bg_r = _estimate_parchment_background(L_r)
+        bg_v = _estimate_parchment_background(L_v)
 
         dark_r = np.clip(bg_r - L_r, 0.0, 255.0)
         dark_v = np.clip(bg_v - L_v, 0.0, 255.0)
@@ -210,24 +227,33 @@ class RectoVersoBleedRemover:
         # Expected bleed darkness at every pixel
         expected_bleed = alpha * dark_v_diff
 
-        # Smooth recto-ink protection gate:
+        # Smooth recto-ink protection gate (spatially smoothed to prevent grain speckle):
         #   gate = 1.0 when dark_r is consistent with bleed-through (<= 1.35 * expected_bleed)
-        #   gate -> 0.0 when dark_r is clearly genuine strong recto ink (>= recto_protect_ratio * expected_bleed and >= recto_strong_thresh)
-        strong_recto = (dark_r >= self.recto_strong_thresh) & (dark_r >= self.recto_protect_ratio * np.maximum(8.0, expected_bleed))
-        # Soft transition between 1.25x and 1.85x expected bleed
-        ratio_rb = dark_r / np.maximum(8.0, expected_bleed)
+        #   gate -> 0.0 when dark_r is clearly genuine strong recto ink
+        dark_r_smooth = cv2.GaussianBlur(dark_r, (0, 0), max(0.8, 0.12 * px_per_mm))
+        strong_recto = (dark_r_smooth >= self.recto_strong_thresh) & (
+            dark_r_smooth >= self.recto_protect_ratio * np.maximum(8.0, expected_bleed)
+        )
+        ratio_rb = dark_r_smooth / np.maximum(8.0, expected_bleed)
         soft_gate = np.clip((self.recto_protect_ratio - ratio_rb) / max(0.2, self.recto_protect_ratio - 1.25), 0.0, 1.0)
         soft_gate[strong_recto] = 0.0
         soft_gate[dark_v_diff < 12.0] = 0.0
+        soft_gate = cv2.GaussianBlur(soft_gate.astype(np.float32), (0, 0), max(0.8, 0.14 * px_per_mm))
+        soft_gate[strong_recto] = 0.0
 
-        # Lift bleed-through pixels cleanly back toward local parchment background
-        delta = np.minimum(dark_r, expected_bleed * 1.15) * soft_gate
+        # Lift bleed-through pixels smoothly back toward local parchment RGB (per-channel)
         cleaned = recto_bgr.astype(np.float32)
-        for ch in range(cleaned.shape[2] if cleaned.ndim == 3 else 1):
-            if cleaned.ndim == 3:
-                cleaned[:, :, ch] = np.clip(cleaned[:, :, ch] + delta, 0.0, 255.0)
-            else:
-                cleaned = np.clip(cleaned + delta, 0.0, 255.0)
+        if cleaned.ndim == 3:
+            for ch in range(3):
+                r_ch = cleaned[:, :, ch]
+                bg_ch = _estimate_parchment_background(r_ch)
+                d_ch = np.clip(bg_ch - r_ch, 0.0, 255.0)
+                delta_ch = np.minimum(d_ch, expected_bleed * 1.25) * soft_gate
+                cleaned[:, :, ch] = np.clip(r_ch + delta_ch, 0.0, 255.0)
+            delta = np.mean(cleaned - recto_bgr.astype(np.float32), axis=2)
+        else:
+            delta = np.minimum(dark_r, expected_bleed * 1.25) * soft_gate
+            cleaned = np.clip(cleaned + delta, 0.0, 255.0)
 
         bleed_pixels_cleaned = int(np.count_nonzero(delta >= 5.0))
         reg_meta.update(
