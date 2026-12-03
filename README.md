@@ -2,7 +2,8 @@
 
 [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/silveremartin-dev/VoynichDuctus/blob/main/notebooks/VoynichDuctus_Learnable_Typewriter_Colab.ipynb)
+[![Open In Colab (Native)](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/silveremartin-dev/VoynichDuctus/blob/main/notebooks/VoynichDuctus_Learnable_Typewriter_Colab.ipynb)
+[![Open In Colab (Official ysig/learnable-typewriter)](https://img.shields.io/badge/Colab-Official%20Learnable%20Typewriter%20(T4)-F9AB00?logo=googlecolab)](https://colab.research.google.com/github/silveremartin-dev/VoynichDuctus/blob/main/notebooks/VoynichDuctus_Official_Learnable_Typewriter_Colab.ipynb)
 [![Paleography: Autonomous Ductus Lab](https://img.shields.io/badge/paleography-autonomous%20ductus%20lab-brightgreen.svg)]()
 [![Corpora: Voynich | Seraphinianus | Gallica BnF | Extensible](https://img.shields.io/badge/corpora-Voynich%20%7C%20Seraphinianus%20%7C%20BnF%20%7C%20Extensible-purple.svg)]()
 [![Diagnostics: H1 | H2 | DFA | LZMA | Markov](https://img.shields.io/badge/diagnostics-H1%20%7C%20H2%20%7C%20DFA%20%7C%20LZMA%20%7C%20Markov-orange.svg)]()
