@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import sys
 import time
 from collections import Counter
@@ -22,6 +23,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
+import torch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
@@ -33,25 +35,49 @@ from voynich_ductus.models.learnable_typewriter import (
     train_differentiable_typewriter,
 )
 
-VOYNICH_PAGES = ["f1r", "f1v", "f2r", "f2v", "f3r"]
+
+def _select_voynich_folios(ms_dir: Path, max_folios: int = 25) -> List[str]:
+    """Selects f1r..f3r HD folios first, then additional consecutive folios with scans + words."""
+    priority = ["f1r", "f1v", "f2r", "f2v", "f3r", "f3v"]
+    chosen: List[str] = []
+    pages_dir = ms_dir / "pages"
+    for pid in priority:
+        if (pages_dir / f"{pid}.json").exists() and (pages_dir / f"{pid}.jpg").exists():
+            chosen.append(pid)
+    for jf in sorted(pages_dir.glob("f*.json")):
+        pid = jf.stem
+        if pid in chosen or not jf.with_suffix(".jpg").exists():
+            continue
+        chosen.append(pid)
+        if len(chosen) >= max_folios:
+            break
+    return chosen
 
 
 def main() -> None:
+    torch.set_num_threads(os.cpu_count() or 4)
     t0 = time.time()
     ms_dir = ROOT / "data" / "processed" / "atlas_dataset" / "voynich"
     remover = RectoVersoBleedRemover()
+    voynich_pages = _select_voynich_folios(ms_dir, max_folios=25)
 
     strips: List[np.ndarray] = []
     meta_words: List[Dict[str, Any]] = []
 
-    print("[PISTE 1] Loading and recto/verso-cleaning Voynich word strips (continuous grayscale)...")
-    for pid in VOYNICH_PAGES:
+    print(f"[PISTE 1] Loading and recto/verso-cleaning word strips across {len(voynich_pages)} Voynich folios (CPU threads={torch.get_num_threads()})...")
+    for pid in voynich_pages:
         jf = ms_dir / "pages" / f"{pid}.json"
         img_p = ms_dir / "pages" / f"{pid}.jpg"
         pdata = json.loads(jf.read_text(encoding="utf-8"))
         img = cv2.imread(str(img_p))
+        if img is None:
+            continue
         ppm = float(img.shape[0]) / 225.0
-        cleaned, rv_meta = remover.remove_bleed_from_path(img, img_p, px_per_mm=ppm)
+        # Apply recto/verso bleed subtraction on high-res folios (>= 10 px/mm)
+        if ppm >= 10.0:
+            cleaned, _rv_meta = remover.remove_bleed_from_path(img, img_p, px_per_mm=ppm)
+        else:
+            cleaned = img
         H, W = cleaned.shape[:2]
 
         for w in pdata.get("words", []):
@@ -59,15 +85,15 @@ def main() -> None:
             if not wb or len(wb) < 4:
                 continue
             y0, x0, y1, x1 = max(0, int(wb[0])), max(0, int(wb[1])), min(H, int(wb[2])), min(W, int(wb[3]))
-            if (y1 - y0) < 10 or (x1 - x0) < 10:
+            if (y1 - y0) < 8 or (x1 - x0) < 8:
                 continue
-            strip = prepare_word_ink_strip(cleaned[y0:y1, x0:x1], target_h=32, max_w=200, px_per_mm=ppm, target_ppm=4.5)
-            if float(strip.mean()) < 0.010:
+            strip = prepare_word_ink_strip(cleaned[y0:y1, x0:x1], target_h=32, max_w=176, px_per_mm=ppm, target_ppm=4.5)
+            if float(strip.mean()) < 0.015:
                 continue
             strips.append(strip)
             meta_words.append({"page_id": pid, "word_id": w.get("word_id", ""), "eva": w.get("eva_word") or w.get("text") or ""})
 
-    print(f"[PISTE 1] Prepared {len(strips)} physical-mm grayscale word strips across {len(VOYNICH_PAGES)} folios.")
+    print(f"[PISTE 1] Prepared {len(strips)} physical-mm grayscale word strips across {len(voynich_pages)} folios.")
 
     model, history = train_differentiable_typewriter(
         strips,
@@ -75,9 +101,9 @@ def main() -> None:
         sprite_h=32,
         sprite_w=16,
         stride_x=4,
-        epochs=40,
-        batch_size=32,
-        lr=4.5e-3,
+        epochs=30,
+        batch_size=64,
+        lr=5e-3,
         seed=42,
         verbose=True,
     )

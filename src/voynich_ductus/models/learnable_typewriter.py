@@ -103,9 +103,8 @@ class DifferentiableTypewriter(nn.Module):
         init_sprites = init_sprites + 1.4 * blob.unsqueeze(0).unsqueeze(0) + noise
         self.raw_sprites = nn.Parameter(init_sprites)
 
-        # Lightweight 2D -> 1D convolutional slot encoder
-        # Downsamples height 32 -> 1 and width by stride_x (4 = 2 * 2) for finer horizontal alignment
-        self.encoder = nn.Sequential(
+        # Lightweight 2D -> 1D convolutional backbone (stride_x = 4)
+        self.backbone = nn.Sequential(
             nn.Conv2d(1, 24, kernel_size=5, stride=2, padding=2),       # H: 16, W: W/2
             nn.BatchNorm2d(24),
             nn.SiLU(),
@@ -117,8 +116,11 @@ class DifferentiableTypewriter(nn.Module):
             nn.SiLU(),
             nn.Conv2d(64, 64, kernel_size=(4, 3), stride=(4, 1), padding=(0, 1)),  # H: 1, W: W/4
             nn.SiLU(),
-            nn.Conv2d(64, self.num_sprites + 1, kernel_size=1),         # (B, K+1, 1, T)
         )
+        self.head_sprite = nn.Conv2d(64, self.num_sprites + 1, kernel_size=1)
+        # 5-way vertical STN shift head: dy in (-4, -2, 0, +2, +4) px
+        self.dy_shifts: Tuple[int, ...] = (-4, -2, 0, 2, 4)
+        self.head_dy = nn.Conv2d(64, len(self.dy_shifts), kernel_size=1)
 
     def init_sprites_from_strips(self, word_strips: List[np.ndarray], seed: int = 42) -> None:
         """Initializes sprite logits from K-Means centroids of real grayscale ink patches (prevents blank collapse)."""
@@ -152,48 +154,73 @@ class DifferentiableTypewriter(nn.Module):
         """Returns active foreground sprites in [0, 1] of shape (K, 1, H_s, W_s)."""
         return torch.sigmoid(self.raw_sprites)
 
+    def _shifted_sprite_bank(self, sprites: torch.Tensor) -> torch.Tensor:
+        """Builds vertically shifted sprite bank of shape (K * n_dy, 1, H_s, W_s) with zero-padding."""
+        K, C, H, W = sprites.shape
+        shifted_list = []
+        for dy in self.dy_shifts:
+            if dy == 0:
+                shifted_list.append(sprites)
+            elif dy > 0:
+                pad = torch.zeros((K, C, dy, W), device=sprites.device, dtype=sprites.dtype)
+                shifted_list.append(torch.cat([pad, sprites[:, :, : H - dy, :]], dim=2))
+            else:
+                ad = -dy
+                pad = torch.zeros((K, C, ad, W), device=sprites.device, dtype=sprites.dtype)
+                shifted_list.append(torch.cat([sprites[:, :, ad:, :], pad], dim=2))
+        # Interleave so index k * n_dy + d corresponds to sprite k shifted by dy_shifts[d]
+        stacked = torch.stack(shifted_list, dim=1)  # (K, n_dy, 1, H, W)
+        return stacked.view(K * len(self.dy_shifts), 1, H, W)
+
     def forward(
         self,
         x: torch.Tensor,
         tau: float = 1.0,
         hard: bool = True,
     ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Forward pass: encodes word strip -> selects sprites -> composites reconstruction."""
+        """Forward pass: encodes word strip -> selects (sprite, dy) -> composites reconstruction."""
         B, _C, H, W = x.shape
-        logits = self.encoder(x).squeeze(2)  # (B, K+1, T)
+        feat = self.backbone(x)                        # (B, 64, 1, T)
+        logits = self.head_sprite(feat).squeeze(2)     # (B, K+1, T)
+        dy_logits = self.head_dy(feat).squeeze(2)      # (B, n_dy, T)
 
         if self.training:
             if hard:
                 weights = F.gumbel_softmax(logits, tau=tau, hard=True, dim=1)
+                dy_w = F.gumbel_softmax(dy_logits, tau=tau, hard=True, dim=1)
             else:
                 weights = F.softmax(logits / max(0.1, tau), dim=1)
+                dy_w = F.softmax(dy_logits / max(0.1, tau), dim=1)
         else:
             idx = torch.argmax(logits, dim=1)
             weights = F.one_hot(idx, num_classes=self.num_sprites + 1).permute(0, 2, 1).float()
+            dy_idx = torch.argmax(dy_logits, dim=1)
+            dy_w = F.one_hot(dy_idx, num_classes=len(self.dy_shifts)).permute(0, 2, 1).float()
 
-        # Foreground weights exclude blank slot 0
-        fg_weights = weights[:, 1:, :].unsqueeze(2)  # (B, K, 1, T)
+        # Joint (sprite, vertical-shift) weights: (B, K * n_dy, 1, T)
+        fg_w = weights[:, 1:, :]  # (B, K, T)
+        n_dy = len(self.dy_shifts)
+        joint_w = (fg_w.unsqueeze(2) * dy_w.unsqueeze(1)).reshape(B, self.num_sprites * n_dy, 1, -1)
+
         sprites = self.get_sprites()  # (K, 1, H_s, W_s)
+        bank = self._shifted_sprite_bank(sprites)
 
-        # Differentiable compositing via transposed convolution:
-        # kernel shape for conv_transpose2d is (in_channels=K, out_channels=1, H_s, W_s)
         pad_w = max(0, (self.sprite_w - self.stride_x) // 2)
         raw_canvas = F.conv_transpose2d(
-            fg_weights,
-            sprites,
+            joint_w,
+            bank,
             stride=(1, self.stride_x),
             padding=(0, pad_w),
         )  # (B, 1, H_s, W_out)
 
-        # Crop or pad horizontally to exact input width W
         W_out = raw_canvas.shape[-1]
         if W_out > W:
             raw_canvas = raw_canvas[:, :, :, :W]
         elif W_out < W:
             raw_canvas = F.pad(raw_canvas, (0, W - W_out))
 
-        # Beer-Lambert physical ink opacity compositing (smooth saturation in [0, 1])
-        recon = 1.0 - torch.exp(-1.8 * F.relu(raw_canvas))
+        # Beer-Lambert physical ink opacity compositing (crisp ink saturation)
+        recon = 1.0 - torch.exp(-2.6 * F.relu(raw_canvas))
         return recon, weights, logits
 
     def compute_loss(
@@ -240,6 +267,9 @@ class DifferentiableTypewriter(nn.Module):
         off_diag = F.relu(sim - eye - 0.55)
         loss_div = off_diag.mean()
 
+        # Binary sharpness penalty: pushes sprite pixels away from washed-out 0.3-0.5 grey toward crisp 0 or 1
+        loss_bin = (sprites * (1.0 - sprites)).mean()
+
         # Batch-level foreground usage entropy (prevents collapsing to < 10 sprites)
         fg_probs = weights[:, 1:, :].mean(dim=(0, 2))  # (K,)
         fg_dist = fg_probs / (fg_probs.sum().clamp(min=1e-6))
@@ -252,7 +282,8 @@ class DifferentiableTypewriter(nn.Module):
             + lambda_sparse * loss_sparse
             + lambda_tv * loss_tv
             + lambda_div * loss_div
-            + 0.012 * loss_balance
+            + 0.025 * loss_bin
+            + 0.018 * loss_balance
         )
         metrics = {
             "total": float(total.item()),

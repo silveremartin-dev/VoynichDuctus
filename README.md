@@ -2,6 +2,7 @@
 
 [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/silveremartin-dev/VoynichDuctus/blob/main/notebooks/VoynichDuctus_Learnable_Typewriter_Colab.ipynb)
 [![Paleography: Autonomous Ductus Lab](https://img.shields.io/badge/paleography-autonomous%20ductus%20lab-brightgreen.svg)]()
 [![Corpora: Voynich | Seraphinianus | Gallica BnF | Extensible](https://img.shields.io/badge/corpora-Voynich%20%7C%20Seraphinianus%20%7C%20BnF%20%7C%20Extensible-purple.svg)]()
 [![Diagnostics: H1 | H2 | DFA | LZMA | Markov](https://img.shields.io/badge/diagnostics-H1%20%7C%20H2%20%7C%20DFA%20%7C%20LZMA%20%7C%20Markov-orange.svg)]()
@@ -357,11 +358,11 @@ Measured on the 11-page HD verification batch (`5` Voynich folios · `6` Seraphi
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | **Voynich (`f1r` / 5 folios) — Forger + Closed-Loop** | **53** archetypes (`3,561` glyphs) | `45.1%` → **`60.8%`** (`+15.7 pts`) | `52 / 574` words (`+6.5%` mean gain) | `44.79%` → **`58.17%`** (**`+13.38 pts`**) | `74.90%` / `71.92%` |
 | **Codex Seraphinianus (`p011` / 6 pages) — Forger + Piste 3** | **50** archetypes (`10,460` glyphs) | `38.4%` → **`55.6%`** (`+17.2 pts`) | `1 / 1,046` words (`+6.1%` mean gain) | `29.35%` → **`42.62%`** (**`+13.27 pts`**) | `64.89%` / `55.33%` |
-| **Voynich (`f1r..f3r`) — Piste 1 PyTorch Learnable Typewriter** | **9** active grayscale sprites (`2,934` tok, **`5.14` tok/word**) | End-to-end `Adam` (zero binarization, `52.7 s` CPU) | — | **`35.22%`** (`37.34%` all 5 folios, `14.45 dB` PSNR) | `69.24%` / `45.87%` |
+| **Voynich (`25` folios, `6,589` words) — Piste 1 PyTorch Learnable Typewriter** | **9** active grayscale sprites (vertical STN `±4 px` + sharpness loss) | End-to-end `Adam` (zero binarization, CPU) | — | **`52.16%`** all 25 folios / **`43.83%`** `f1r` (`15.53 dB` PSNR) | `87.44%` / `56.44%` |
 
 ![Piste 1 — Differentiable Learnable Typewriter Emergent Voynich Sprites](docs/images/12_learnable_typewriter_sprites.png)
 
-*Figure 3D — **Piste 1 (`DifferentiableTypewriter`, PyTorch)**: Top emergent Voynich grayscale sprites learned end-to-end from raw recto/verso-cleaned word strips in `52.7 s` on CPU (zero binarization, zero skeletonization, zero EVA). Notice `T15` (tall gallows + bowl), `T32` (bench/minims), and `T19/T21/T27` (physical-mm `'o'` bowls), matching human word length (`5.14` tokens/word) while staying softer (`35.2%` IoU) than our physical-mm Bézier engine (`58.17%` IoU) at 5-folio CPU scale.*
+*Figure 3D — **Piste 1 (`DifferentiableTypewriter`, PyTorch, 25 Voynich folios / `6,589` words)**: Top emergent Voynich grayscale sprites learned end-to-end with 5-position vertical STN shift (`±4 px`) and binary sharpness regularization (zero binarization, zero skeletonization, zero EVA). Reaches **`52.16%`** whole-word IoU (`87.44%` Recall, `15.53 dB` PSNR) across 25 folios on CPU — ready to scale to 50–225 folios on a free Nvidia T4 GPU via the **[`Open in Colab`](https://colab.research.google.com/github/silveremartin-dev/VoynichDuctus/blob/main/notebooks/VoynichDuctus_Learnable_Typewriter_Colab.ipynb)** notebook.*
 
 ![Piste 1 — Differentiable Learnable Typewriter Voynich f1r Reconstructions](docs/images/13_learnable_typewriter_reconstructions.png)
 
