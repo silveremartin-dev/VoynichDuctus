@@ -355,8 +355,15 @@ Measured on the 11-page HD verification batch (`5` Voynich folios · `6` Seraphi
 
 | Corpus | Emergent Alphabet | Level A Glyph IoU (Before → After) | Level B Viterbi Accepted | Whole-Word Stage 3 IoU (Before → After) | Whole-Word Recall / Precision |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Voynich (`f1r` / 5 folios)** | **52** archetypes (`3,733` glyphs) | `45.01%` → **`59.52%`** (`+14.51 pts`) | `47 / 574` words (`+6.63%` mean gain) | `44.79%` → **`57.60%`** (**`+12.81 pts`**) | `74.83%` / `71.30%` |
-| **Codex Seraphinianus (`p011` / 6 pages)** | **45** archetypes (`10,461` glyphs) | `37.32%` → **`55.04%`** (`+17.72 pts`) | `3 / 1,048` words (`+3.97%` mean gain) | `29.35%` → **`43.99%`** (**`+14.64 pts`**) | `64.87%` / `58.32%` |
+| **Voynich (`f1r` / 5 folios) — Forger + Closed-Loop** | **53** archetypes (`3,561` glyphs) | `45.1%` → **`60.8%`** (`+15.7 pts`) | `52 / 574` words (`+6.5%` mean gain) | `44.79%` → **`58.17%`** (**`+13.38 pts`**) | `74.90%` / `71.92%` |
+| **Codex Seraphinianus (`p011` / 6 pages) — Forger + Piste 3** | **50** archetypes (`10,460` glyphs) | `38.4%` → **`55.6%`** (`+17.2 pts`) | `1 / 1,046` words (`+6.1%` mean gain) | `29.35%` → **`42.62%`** (**`+13.27 pts`**) | `64.89%` / `55.33%` |
+| **Voynich (`f1r..f3r`) — Piste 1 PyTorch Learnable Typewriter** | **9** active grayscale sprites (`2,934` tok, **`5.14` tok/word**) | End-to-end `Adam` (zero binarization, `52.7 s` CPU) | — | **`35.22%`** (`37.34%` all 5 folios, `14.45 dB` PSNR) | `69.24%` / `45.87%` |
+
+![Piste 1 — Differentiable Learnable Typewriter Emergent Voynich Sprites](docs/images/12_learnable_typewriter_sprites.png)
+
+*Figure 3D — **Piste 1 (`DifferentiableTypewriter`, PyTorch)**: Top emergent Voynich grayscale sprites learned end-to-end from raw recto/verso-cleaned word strips in `52.7 s` on CPU (zero binarization, zero skeletonization, zero EVA). Notice `T15` (tall gallows + bowl), `T32` (bench/minims), and `T19/T21/T27` (physical-mm `'o'` bowls), matching human word length (`5.14` tokens/word) while staying softer (`35.2%` IoU) than our physical-mm Bézier engine (`58.17%` IoU) at 5-folio CPU scale.*
+
+![Piste 1 — Differentiable Learnable Typewriter Voynich f1r Reconstructions](docs/images/13_learnable_typewriter_reconstructions.png)
 
 ### C. Honest Scientific Self-Critique (What Worked, What Failed & Future Directions)
 
