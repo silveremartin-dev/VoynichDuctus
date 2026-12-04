@@ -318,8 +318,9 @@ class NeuralHistoricalBinarizer:
                     xt = torch.from_numpy(x_np[None, :, y0:y1, x0:x1]).to(self.device)
                     prob[y0:y1, x0:x1] = torch.sigmoid(self.net(xt))[0, 0].cpu().numpy()
 
-        # Crisp calligraphic contrast sharpening (eliminates soft grey edge halos -> bold jet-black on pure white)
-        crisp = 1.0 / (1.0 + np.exp(-14.0 * (prob - 0.42)))
-        val_u8 = np.clip(255.0 - 248.0 * crisp, 0, 255).astype(np.uint8)
+        # Crisp calligraphic contrast sharpening (eliminates soft grey edge halos while preserving faint iron-gall strokes)
+        crisp = 1.0 / (1.0 + np.exp(-26.0 * (prob - 0.18)))
+        crisp = np.where(prob < 0.06, 0.0, crisp)
+        val_u8 = np.clip(255.0 - 252.0 * crisp, 0, 255).astype(np.uint8)
         clean_bgr = cv2.cvtColor(val_u8, cv2.COLOR_GRAY2BGR)
         return prob.astype(np.float32), clean_bgr
