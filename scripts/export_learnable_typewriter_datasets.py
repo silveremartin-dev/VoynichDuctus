@@ -127,6 +127,15 @@ def export_codex_dataset(manuscript: str, target_h: int = 64, max_pages: int = 0
         json_files = json_files[:max_pages]
 
     is_voynich = manuscript == "voynich"
+    if not is_voynich:
+        # Exclude front cover / Latin title / publisher preface (p000..p010) and back colophon (p365..p370)
+        def _is_pure_serafini_body(p: Path) -> bool:
+            stem = p.stem
+            if stem.startswith("serafini_p") and stem[10:].isdigit():
+                num = int(stem[10:])
+                return 11 <= num <= 364
+            return True
+        json_files = [p for p in json_files if _is_pure_serafini_body(p)]
     folio_h_mm = 225.0 if is_voynich else 350.0
     zip_name = f"lt_dataset_{manuscript}_{len(json_files)}.zip"
     zip_path = OUT_DIR / zip_name
