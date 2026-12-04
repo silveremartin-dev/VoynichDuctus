@@ -299,7 +299,9 @@ def process_manuscript_workbench(
                 )
             if nn_binarizer is not None:
                 _p_nn, img_bgr = nn_binarizer.predict_ink_map(img_bgr)
-                print(f"  [NEURAL-INK] {pid} separated to crisp jet-black on pure white.")
+                nn_png = ms_dir / "pages" / f"{pid}_neural_ink.png"
+                cv2.imwrite(str(nn_png), img_bgr[:, :, 0], [int(cv2.IMWRITE_PNG_COMPRESSION), 9])
+                print(f"  [NEURAL-INK] {pid} separated to crisp jet-black on pure white -> {nn_png.name}")
 
         page_items.append((pdata, img_bgr))
         json_paths.append(jf)

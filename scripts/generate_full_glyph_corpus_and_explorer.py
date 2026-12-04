@@ -1142,6 +1142,7 @@ def generate_explorer_html(
                             <option value="crisp" title="Contrast-enhanced iron gall ink filter">✨ Ink Boost</option>
                             <option value="sharp" title="High-pass sharpness filter">🔥 High-Pass</option>
                             <option value="pure" title="Pure binarized ink threshold">📜 Pure Ink</option>
+                            <option value="neural_ink" title="Self-Supervised Neural Ink U-Net v4 (jet-black ink on pure white, verso bleed removed)">🧠 Neural Ink (U-Net v4)</option>
                             <option value="raw" title="Raw uncalibrated scan">📷 Natural</option>
                         </select>
                     </div>
@@ -2457,12 +2458,34 @@ def generate_explorer_html(
 
         let currentCanvasFilter = 'crisp';
         let canvasRenderMode = 'scan'; // 'scan' | 'forger_free' | 'forger_canonical'
+        let neuralInkImageObj = null;
+        let neuralInkPageKey = '';
         const canvasFilterPresets = {{
             crisp: 'contrast(145%) brightness(102%) saturate(90%)',
             sharp: 'contrast(180%) brightness(108%) saturate(75%) drop-shadow(0 0 1px rgba(0,0,0,0.6))',
             pure: 'grayscale(100%) contrast(240%) brightness(92%)',
+            neural_ink: 'none',
             raw: 'none'
         }};
+
+        function ensureNeuralInkImageLoaded() {{
+            const page = data[currentMs] && data[currentMs].pages ? data[currentMs].pages[currentPageIdx] : null;
+            if (!page || currentMs !== 'voynich') return;
+            const key = currentMs + ':' + page.page_id;
+            if (neuralInkPageKey === key && neuralInkImageObj) return;
+            neuralInkPageKey = key;
+            const img = new Image();
+            img.onload = () => {{
+                if (neuralInkPageKey === key && currentCanvasFilter === 'neural_ink') {{
+                    drawCanvasOverlay();
+                }}
+            }};
+            img.onerror = () => {{
+                if (neuralInkPageKey === key) neuralInkImageObj = null;
+            }};
+            img.src = `${{currentMs}}/pages/${{page.page_id}}_neural_ink.png`;
+            neuralInkImageObj = img;
+        }}
 
         function setCanvasRenderMode(mode) {{
             canvasRenderMode = mode;
@@ -2480,6 +2503,10 @@ def generate_explorer_html(
 
         function setCanvasFilter(mode) {{
             currentCanvasFilter = mode;
+            if (mode === 'neural_ink') {{
+                ensureNeuralInkImageLoaded();
+            }}
+            drawCanvasOverlay();
             applyCanvasTransform();
         }}
 
@@ -2677,7 +2704,19 @@ def generate_explorer_html(
             const scaleY = (page && page.image_height && page.image_height > 0) ? (canvas.height / page.image_height) : 1.0;
 
             if (canvasRenderMode === 'scan') {{
-                ctx.drawImage(pageImageObj, 0, 0);
+                if (currentCanvasFilter === 'neural_ink' && currentMs === 'voynich') {{
+                    ensureNeuralInkImageLoaded();
+                }}
+                const nnKey = currentMs + ':' + (page ? page.page_id : '');
+                const useNeuralInk = (
+                    currentCanvasFilter === 'neural_ink' &&
+                    currentMs === 'voynich' &&
+                    neuralInkImageObj &&
+                    neuralInkImageObj.complete &&
+                    neuralInkImageObj.naturalWidth > 0 &&
+                    neuralInkPageKey === nnKey
+                );
+                ctx.drawImage(useNeuralInk ? neuralInkImageObj : pageImageObj, 0, 0, canvas.width, canvas.height);
             }} else {{
                 const isVoynich = (currentMs === 'voynich');
                 drawVirtualParchmentBackground(ctx, canvas.width, canvas.height, isVoynich);

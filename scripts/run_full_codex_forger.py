@@ -39,7 +39,26 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "scripts"))
 
-FULL_CODEX_STAMP = "forger_bezier_mm_v6_full"
+FULL_CODEX_STAMP = "forger_bezier_mm_v7_neural_ink_v4"
+_WORKER_NN_BINARIZER = None
+
+
+def _get_worker_nn_binarizer():
+    global _WORKER_NN_BINARIZER
+    if _WORKER_NN_BINARIZER is not None:
+        return _WORKER_NN_BINARIZER
+    ckpt = ROOT / "data" / "intermediate" / "voynich_ink_unet.pt"
+    if ckpt.exists():
+        import torch
+        from voynich_ductus.ingestion.ink_separation import NeuralHistoricalBinarizer
+
+        torch.set_num_threads(1)
+        nn_bin = NeuralHistoricalBinarizer(device="cpu")
+        nn_bin.net.load_state_dict(torch.load(ckpt, map_location="cpu", weights_only=True))
+        nn_bin.net.eval()
+        nn_bin.is_trained = True
+        _WORKER_NN_BINARIZER = nn_bin
+    return _WORKER_NN_BINARIZER
 
 
 def _phase1_worker(args: Tuple[str, str, bool]) -> Tuple[str, str, int, float, str]:
@@ -103,6 +122,11 @@ def _phase1_worker(args: Tuple[str, str, bool]) -> Tuple[str, str, int, float, s
     elif ms_type == "voynich":
         ppm_v = float(img_bgr.shape[0]) / 225.0
         img_bgr, _rv = RectoVersoBleedRemover().remove_bleed_from_path(img_bgr, img_path, px_per_mm=ppm_v)
+        nn_bin = _get_worker_nn_binarizer()
+        if nn_bin is not None:
+            _p_nn, img_bgr = nn_bin.predict_ink_map(img_bgr)
+            nn_png = jf.parent / f"{pid}_neural_ink.png"
+            cv2.imwrite(str(nn_png), img_bgr[:, :, 0], [int(cv2.IMWRITE_PNG_COMPRESSION), 9])
 
     try:
         _gest, n_g = enrich_corpus_forger(
