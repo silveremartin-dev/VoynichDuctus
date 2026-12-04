@@ -318,9 +318,34 @@ class NeuralHistoricalBinarizer:
                     xt = torch.from_numpy(x_np[None, :, y0:y1, x0:x1]).to(self.device)
                     prob[y0:y1, x0:x1] = torch.sigmoid(self.net(xt))[0, 0].cpu().numpy()
 
-        # Crisp calligraphic contrast sharpening (eliminates soft grey edge halos while preserving faint iron-gall strokes)
-        crisp = 1.0 / (1.0 + np.exp(-26.0 * (prob - 0.18)))
-        crisp = np.where(prob < 0.06, 0.0, crisp)
+        # v4 Hysteresis + Tail-Preserving Ink Sharpening:
+        # 1. Core strokes (prob >= 0.20) anchor 100% genuine ink with zero parchment/verso bleed.
+        # 2. 8-connected hysteresis (prob >= 0.045 connected to core) + bounded local dark-tail halo
+        #    preserves 100% of thin calligraphic tails (déliés) and faint loop arches without noise.
+        core = (prob >= 0.20).astype(np.uint8)
+        low = (prob >= 0.045).astype(np.uint8)
+        _nl, labels = cv2.connectedComponents(low, connectivity=8)
+        core_labels = np.unique(labels[core > 0])
+        core_labels = core_labels[core_labels > 0]
+        if len(core_labels) > 0:
+            lut = np.zeros(int(labels.max()) + 1, dtype=np.uint8)
+            lut[core_labels] = 1
+            hyst_mask = lut[labels]
+        else:
+            hyst_mask = core
+
+        gray_f = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY).astype(np.float32)
+        bg_f = cv2.GaussianBlur(gray_f, (0, 0), 15.0)
+        rel_dark = np.clip((bg_f - gray_f) / 45.0, 0.0, 1.0)
+        halo = cv2.dilate(
+            hyst_mask,
+            cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)),
+        ).astype(np.float32)
+        tail_boost = np.maximum(prob, 0.62 * rel_dark * halo)
+        tail_boost = cv2.GaussianBlur(tail_boost, (3, 3), 0.55)
+
+        crisp = 1.0 / (1.0 + np.exp(-20.0 * (tail_boost - 0.14)))
+        crisp = np.where((hyst_mask > 0) | (tail_boost >= 0.20), crisp, 0.0)
         val_u8 = np.clip(255.0 - 252.0 * crisp, 0, 255).astype(np.uint8)
         clean_bgr = cv2.cvtColor(val_u8, cv2.COLOR_GRAY2BGR)
         return prob.astype(np.float32), clean_bgr

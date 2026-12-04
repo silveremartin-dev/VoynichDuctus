@@ -639,6 +639,13 @@ class GlyphCatalogue:
 
             exemplar = c_glyphs[best_loc]
             med_strokes_mm = self.extract_canonical_strokes_mm(exemplar, stroke_key=stroke_key)
+            if not med_strokes_mm:
+                for cand_i in np.argsort(dists):
+                    cand_sm = self.extract_canonical_strokes_mm(c_glyphs[int(cand_i)], stroke_key=stroke_key)
+                    if cand_sm:
+                        exemplar = c_glyphs[int(cand_i)]
+                        med_strokes_mm = cand_sm
+                        break
             type_name = f"G{rank:02d}"
             c_topo = exemplar.get("topology_group", "CORE_SCRIPT__CORE")
             c_loops = int(exemplar.get("loop_count", 0))
