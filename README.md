@@ -326,23 +326,23 @@ In Panel 4 of the Explorer, the number of physical components $N$ extracted insi
 Every execution of `scripts/build_dynamic_grand_explorer.py` dynamically recomputes and injects the exact corpus counts and `BenchmarkSuite` diagnostics from `data/processed/atlas_dataset/` into both `grand_glyph_explorer.html` and the block below (zero hardcoded statistics):
 
 <!-- LIVE_CORPUS_STATS_START -->
-*Auto-synchronized from `data/processed/atlas_dataset/` on `2026-12-03 13:34:21` via `scripts/build_dynamic_grand_explorer.py`:*
+*Auto-synchronized from `data/processed/atlas_dataset/` on `2026-12-04 03:36:17` via `scripts/build_dynamic_grand_explorer.py`:*
 
 | Metric / Database Scope | Voynich Manuscript (Beinecke MS 408 · 225 mm) | Codex Seraphinianus (1981 · 350 mm) |
 | :--- | :--- | :--- |
-| **Indexed Dataset Pages (Canvas Stubs)** | **225** folios (37,601 words, 3,586 glyphs) | **371** pages (63,999 words, 10,460 glyphs) |
-| **Active HD Reprocessed Set** | **5** HD folios (`f1r, f1v, f2r, f2v, f3r`) | **6** HD plates (`serafini_p011, serafini_p012, serafini_p013, serafini_p014, serafini_p016, serafini_p030`) |
-| **Processed Words & Glyphs (`ForgerWordDecomposer` v6)** | **575** words · **3,586** isolated glyphs | **1,052** words · **10,460** isolated glyphs |
-| **Live Canonical Alphabet Size (100% Coverage)** | **53** emergent archetypes | **50** emergent archetypes |
+| **Indexed Dataset Pages (Canvas Stubs)** | **225** folios (37,601 words, 200,614 glyphs) | **371** pages (63,999 words, 351,523 glyphs) |
+| **Active HD Reprocessed Set** | **225** HD folios (`f100r, f100v, f101r1, f101v2, f102r1, f102r2, f102v1, f102v2`) | **352** HD plates (`serafini_p002, serafini_p004, serafini_p006, serafini_p008, serafini_p010, serafini_p011, serafini_p012, serafini_p013`) |
+| **Processed Words & Glyphs (`ForgerWordDecomposer` v6)** | **37,601** words · **200,614** isolated glyphs | **71,800** words · **351,523** isolated glyphs |
+| **Live Canonical Alphabet Size (100% Coverage)** | **49** emergent archetypes | **52** emergent archetypes |
 
 | Corpus / Seeded Control (`BenchmarkSuite`) | Evaluated Scope | $H_1$ (bits) | $H_2$ Cond. (bits) | Hurst $H$ (DFA) | LZMA Ratio | Markov Top-1 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Voynich (HD Ductus G-Tokens)** | 5 HD folios (575 words) | 5.49 | 4.77 | 0.630 | 0.250 | O1=10% / O2=48% |
-| **Codex Seraphinianus (Ribbon G-Tokens)** | 6 text pages (1052 words) | 4.97 | 4.38 | 0.690 | 0.190 | O1=22% / O2=35% |
-| **Natural Latin Herbal (Control)** | Seeded baseline (574 words) | 4.04 | 3.28 | 0.860 | 0.200 | O1=22% / O2=48% |
-| **Timm Self-Citation (Baseline)** | Seeded baseline (574 words) | 3.18 | 2.29 | 0.600 | 0.130 | O1=38% / O2=65% |
-| **Rugg Cardan Grille (Baseline)** | Seeded baseline (574 words) | 3.74 | 2.38 | 0.700 | 0.280 | O1=37% / O2=47% |
-| **Random Uniform Noise (Baseline)** | Seeded baseline (574 words) | 4.69 | 4.51 | 0.470 | 0.630 | O1=8% / O2=32% |
+| **Voynich (HD Ductus G-Tokens)** | 225 HD folios (37601 words) | 5.42 | 5.26 | 0.640 | 0.200 | O1=8% / O2=11% |
+| **Codex Seraphinianus (Ribbon G-Tokens)** | 352 text pages (71800 words) | 4.43 | 3.25 | 0.820 | 0.140 | O1=40% / O2=41% |
+| **Natural Latin Herbal (Control)** | Seeded baseline (37581 words) | 4.04 | 3.28 | 0.500 | 0.020 | O1=22% / O2=47% |
+| **Timm Self-Citation (Baseline)** | Seeded baseline (37581 words) | 3.16 | 2.97 | 0.620 | 0.010 | O1=22% / O2=31% |
+| **Rugg Cardan Grille (Baseline)** | Seeded baseline (37581 words) | 3.74 | 2.40 | 0.510 | 0.090 | O1=37% / O2=45% |
+| **Random Uniform Noise (Baseline)** | Seeded baseline (37581 words) | 4.70 | 4.70 | 0.220 | 0.580 | O1=4% / O2=6% |
 <!-- LIVE_CORPUS_STATS_END -->
 
 > [!IMPORTANT]
@@ -429,59 +429,76 @@ catalogue = GlyphCatalogue(target_alphabet_size=None).build_catalogue(
 
 ---
 
-## 11. Installation, CLI & Quickstart
+## 11. Installation, Zero-Recomputation Quickstart & CLI
 
-### A. Installation
+> [!TIP]
+> **No recomputation required!** All pre-computed vector coordinates, full-codex Canonical Alphabets (`G01..Gnn`), Voynich public-domain folio scans, and the standalone interactive `grand_glyph_explorer.html` are bundled in GitHub-safe archives under `releases/dataset_zips/`. Follow the 3 steps below to open the complete laboratory in under 1 minute.
 
+### A. 3-Step Quickstart (Ready to Use Immediately)
+
+#### Step 1 — Clone & Install Python Dependencies (Python 3.9+)
 ```bash
-# Clone the repository
 git clone https://github.com/silveremartin-dev/VoynichDuctus.git
 cd VoynichDuctus
-
-# Install package and dependencies in editable mode
 pip install -e .
 ```
 
-### B. Launching the Interactive Grand Glyph Explorer
-
-On Windows, simply double-click or run:
-```cmd
-launch_explorer.bat
-```
-Or launch the multithreaded local server manually on any OS:
+#### Step 2 — Unpack Pre-Computed Full-Codex Datasets & Explorer
 ```bash
-python data/processed/atlas_dataset/serve_multithreaded.py
-# Open http://localhost:8000/grand_glyph_explorer.html in your browser
+python scripts/unpack_dataset.py
 ```
+This extracts all partitioned archives from `releases/dataset_zips/` directly into `data/processed/atlas_dataset/`:
+- **Voynich Manuscript (100% Complete)**: All **225** public-domain folio scans (`.jpg`), all **225** derived vector/glyph JSONs, and the full-codex Canonical Alphabet (`voynich_alphabet_catalogue.json`).
+- **Codex Seraphinianus (100% Vectors & Archetypes)**: All **371** derived vector/glyph JSONs and the full-codex Canonical Alphabet (`seraphinianus_alphabet_catalogue.json`) — strictly **zero copyrighted `.jpg` scans**. *(Optional: if you hold a local personal copy of the book, placing `serafini_p001.jpg`..`serafini_p371.jpg` inside `data/processed/atlas_dataset/seraphinianus/pages/` enables the raster backdrop behind the pre-computed vectors.)*
+- **Pre-Built Interactive Explorer**: `grand_glyph_explorer.html` and `serve_multithreaded.py`.
 
-### C. Running the Pipeline, Paleographic Judge & Test Suite
+#### Step 3 — Launch the Interactive Grand Glyph Explorer
+Always serve the Explorer via the bundled local HTTP server (not `file://`) so the browser can dynamically load all 577 folio JSONs on demand:
+
+- **Windows (1-click)**: double-click or run:
+  ```cmd
+  launch_explorer.bat
+  ```
+- **macOS / Linux / Windows CLI**:
+  ```bash
+  python data/processed/atlas_dataset/serve_multithreaded.py
+  ```
+  Then open **http://localhost:8000/grand_glyph_explorer.html** in your browser.
+  - Use the top-left switcher to toggle between **Voynich Manuscript** and **Codex Seraphinianus**.
+  - On the main canvas, switch between **1. Scan + Word Envelopes**, **2. Continuous Bézier Ductus**, and **3. Closed-Loop Canonical `Gxx` Rewrite**.
+  - Open **Canonical Alphabet & Corpora** to inspect all emergent archetypes (`G01..Gnn`), dual ductus (`Quill/Ribbon` vs. `Euler-Bernoulli`), and cross-folio variations.
+
+### B. Optional: Re-Running the Pipeline, Benchmarks & Test Suite
 
 ```bash
-# 1. Run all 68 deterministic unit & integration tests
+# 1. Run all 76 deterministic unit & integration tests
 pytest tests/ -v
 
-# 2. Run the Paleographic Judge & closed-loop self-calibration (--autotune)
-python scripts/autotune_ductus_loop.py --tag check
-python scripts/autotune_ductus_loop.py --autotune --rounds 14
+# 2. Fast 11-page HD workbench (5 Voynich + 6 Seraphinianus, ~5–10 min)
+python scripts/run_forger_workbench.py
+python scripts/build_dynamic_grand_explorer.py --skip-catalogue
 
-# 3. Fast selective reprocessing (e.g., first 5 pages per manuscript) + Explorer sync
-python scripts/reprocess_full_codex.py --force --pages "f1r,f1v,f2r,f2v,f3r,serafini_p002,serafini_p004,serafini_p006,serafini_p008,serafini_p010,serafini_p030" --workers 3
+# 3. Full-codex resumable Forger regeneration (all 225 Voynich + 352 Seraphinianus pages)
+python scripts/run_full_codex_forger.py --workers 2
 
-# 4. Run the standalone information-theoretic diagnostics benchmark
+# 4. Measure Stage 3 whole-word IoU / Recall / Precision benchmark
+python scripts/measure_stage3_reconstruction.py
+
+# 5. Run the standalone information-theoretic diagnostics benchmark (H1, H2, Hurst DFA, LZMA, Markov)
 python scripts/run_comprehensive_diagnostics.py
 
-# 5. Rebuild only the emergent catalogues, live stats & interactive Grand Glyph Explorer
-python scripts/build_dynamic_grand_explorer.py
+# 6. Repackage GitHub-safe (< 85 MB) release archives into releases/dataset_zips/
+python scripts/package_dataset_releases.py
 ```
 
-### D. Complete Documentation Guide (`docs/`)
+### C. Complete Documentation Guide (`docs/`)
 
 All model equations, paleographic syntheses, and operational workflows are consolidated into **two clean, non-overlapping documents** under [`docs/`](docs/):
 
 | Document | Scope & Contents |
 | :--- | :--- |
-| **[`docs/PALEOGRAPHIC_CLUES_AND_DUCTUS_GUIDE.md`](docs/PALEOGRAPHIC_CLUES_AND_DUCTUS_GUIDE.md)** | **Unified Paleographic Synthesis & Complete `v4` Model Specification**: Epistemic critique of EVA circularity, grounding in Lisa Fagin Davis (2022) 5 Scribes & Layfield-Davis (2026) Singulions, metric `mm`/`dmm` calibration, `GenerativeTypewriterDecomposer` + closed-loop word recutting, Voynich Italian Humanist Cursive vs. Seraphinianus Left-to-Right laws, 4-pt Cubic Bézier fitting, Paleographic Judge equations, and comparative diagnostics. |
-| **[`docs/PROJECT_STATUS_REPORT.md`](docs/PROJECT_STATUS_REPORT.md)** | **Architecture, Module Inventory & Operations Guide**: Package-by-package map of `src/voynich_ductus/`, fast selective (`--pages`) vs. full-codex CLI workflows, `--autotune` calibration, and 4-tier data lifecycle. |
+| **[`docs/PALEOGRAPHIC_CLUES_AND_DUCTUS_GUIDE.md`](docs/PALEOGRAPHIC_CLUES_AND_DUCTUS_GUIDE.md)** | **Unified Paleographic Synthesis & Complete `v6` Forger Specification**: Epistemic critique of EVA circularity, grounding in Lisa Fagin Davis (2022) 5 Scribes & Layfield-Davis (2026) Singulions, millimeter calibration, Recto/Verso bleed subtraction, Voynich 40° Quill vs. Seraphinianus Cursive Ribbon + Piste 3 plugged-loop recovery, Closed-Loop Level A/B Analysis-by-Synthesis, and comparative diagnostics. |
+| **[`docs/PROJECT_STATUS_REPORT.md`](docs/PROJECT_STATUS_REPORT.md)** | **Architecture, Module Inventory & Operations Guide**: Package-by-package map of `src/voynich_ductus/`, fast workbench vs. full-codex CLI workflows, Piste 1 Learnable Typewriter benchmark, and 4-tier data lifecycle. |
 
 ---
 

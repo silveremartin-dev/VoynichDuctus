@@ -50,8 +50,10 @@ scan/
 downloads/
 output/
 intermediate/
-releases/
+releases/*
+!releases/dataset_zips/
 *.zip
+!releases/dataset_zips/*.zip
 *.tif
 *.pdf
 *.jpg

@@ -59,24 +59,74 @@ def package_subfolder(subfolder_name: str, src_dir: Path, output_dir: Path, pref
     return total_parts
 
 
+def package_file_list(files: List[Path], src_dir: Path, output_dir: Path, prefix: str, label: str):
+    output_dir.mkdir(parents=True, exist_ok=True)
+    # Remove stale parts for this prefix before packaging
+    for old_z in output_dir.glob(f"{prefix}_part*.zip"):
+        old_z.unlink()
+
+    print(f"\n[*] Packaging {label} ({len(files)} files)...")
+    part_idx = 1
+    current_zip_path = output_dir / f"{prefix}_part{part_idx:02d}.zip"
+    zf = zipfile.ZipFile(current_zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9)
+    files_in_part = 0
+    total_parts: List[Path] = []
+
+    for f in files:
+        if not f.exists():
+            continue
+        arcname = f.relative_to(src_dir).as_posix()
+        zf.write(f, arcname)
+        files_in_part += 1
+        zf.close()
+        current_size = current_zip_path.stat().st_size
+        if current_size >= MAX_ZIP_BYTES:
+            print(f"  [+] Closed Part {part_idx:02d}: {current_zip_path.name} ({current_size / (1024*1024):.2f} MB, {files_in_part} files)")
+            total_parts.append(current_zip_path)
+            part_idx += 1
+            current_zip_path = output_dir / f"{prefix}_part{part_idx:02d}.zip"
+            zf = zipfile.ZipFile(current_zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9)
+            files_in_part = 0
+        else:
+            zf = zipfile.ZipFile(current_zip_path, "a", compression=zipfile.ZIP_DEFLATED, compresslevel=9)
+
+    zf.close()
+    if files_in_part > 0 and current_zip_path.stat().st_size > 22:
+        final_size = current_zip_path.stat().st_size
+        print(f"  [+] Closed Part {part_idx:02d}: {current_zip_path.name} ({final_size / (1024*1024):.2f} MB, {files_in_part} files)")
+        total_parts.append(current_zip_path)
+    elif current_zip_path.exists():
+        current_zip_path.unlink()
+    return total_parts
+
+
 def main():
     atlas_dir = Path("data/processed/atlas_dataset")
     out_release = Path("releases/dataset_zips")
 
     print("=" * 80)
-    print(" VOYNICHDuctus DATASET PACKAGER (GITHUB SAFE < 100MB)")
+    print(" VOYNICHDUCTUS DATASET PACKAGER (GITHUB SAFE < 100MB)")
     print("=" * 80)
 
-    # 1. Voynich Coordinates (Public domain manuscript, derived vectors)
+    # 1. Voynich Coordinates + Full-Codex Canonical Alphabet Catalogue
     v_parts = package_subfolder("voynich", atlas_dir, out_release, "voynich_coords")
 
-    # 2. Codex Seraphinianus Coordinates (Derived vectors only, NO images)
+    # 2. Voynich Public-Domain Folio Scans (Beinecke MS 408)
+    v_jpgs = sorted((atlas_dir / "voynich" / "pages").glob("*.jpg"))
+    v_scan_parts = package_file_list(v_jpgs, atlas_dir, out_release, "voynich_scans", "VOYNICH PUBLIC-DOMAIN SCANS")
+
+    # 3. Codex Seraphinianus Coordinates + Archetype Catalogue (Derived vectors ONLY, ZERO copyrighted .jpg scans)
     s_parts = package_subfolder("seraphinianus", atlas_dir, out_release, "seraphini_coords")
 
+    # 4. Pre-Built Interactive Grand Glyph Explorer HTML + Local Server
+    exp_files = [atlas_dir / "grand_glyph_explorer.html", atlas_dir / "serve_multithreaded.py"]
+    exp_parts = package_file_list(exp_files, atlas_dir, out_release, "grand_glyph_explorer", "GRAND GLYPH EXPLORER")
+
+    all_parts = v_parts + v_scan_parts + s_parts + exp_parts
     print("\n" + "=" * 80)
-    print(f"[OK] Summary: {len(v_parts)} Voynich parts + {len(s_parts)} Seraphinianus parts generated in {out_release}")
-    for p in v_parts + s_parts:
-        print(f"    - {p.name:<30} ({p.stat().st_size / (1024*1024):.2f} MB)")
+    print(f"[OK] Summary: {len(all_parts)} GitHub-safe archives (< 90 MB each) generated in {out_release}")
+    for p in all_parts:
+        print(f"    - {p.name:<35} ({p.stat().st_size / (1024*1024):.2f} MB)")
     print("=" * 80)
 
 
