@@ -29,6 +29,7 @@ from voynich_ductus.embeddings.multimodel_pipeline import (
     configure_gentle_worker_environment,
     enrich_corpus_forger,
 )
+from voynich_ductus.ingestion.ink_separation import NeuralHistoricalBinarizer
 from voynich_ductus.ingestion.metric_scale import MetricScaleCalibration
 from voynich_ductus.ingestion.recto_verso_bleed import RectoVersoBleedRemover
 
@@ -255,6 +256,17 @@ def process_manuscript_workbench(
     page_items: List[Tuple[Dict[str, Any], Any]] = []
     json_paths: List[Path] = []
 
+    nn_binarizer = None
+    if manuscript_type == "voynich":
+        ckpt = ROOT / "data" / "intermediate" / "voynich_ink_unet.pt"
+        if ckpt.exists():
+            import torch
+            nn_binarizer = NeuralHistoricalBinarizer(device="cpu")
+            nn_binarizer.net.load_state_dict(torch.load(ckpt, map_location="cpu", weights_only=True))
+            nn_binarizer.net.eval()
+            nn_binarizer.is_trained = True
+            print(f"  [NEURAL-INK] Loaded Self-Supervised Voynich Ink U-Net ({ckpt.name})")
+
     for pid in page_ids:
         jf = ms_dir / "pages" / f"{pid}.json"
         if not jf.exists():
@@ -285,6 +297,9 @@ def process_manuscript_workbench(
                     f"(leaf_iou={rv_meta.get('leaf_iou')}, alpha={rv_meta.get('alpha')}, "
                     f"cleaned={rv_meta.get('bleed_pixels_cleaned')} px)"
                 )
+            if nn_binarizer is not None:
+                _p_nn, img_bgr = nn_binarizer.predict_ink_map(img_bgr)
+                print(f"  [NEURAL-INK] {pid} separated to crisp jet-black on pure white.")
 
         page_items.append((pdata, img_bgr))
         json_paths.append(jf)
