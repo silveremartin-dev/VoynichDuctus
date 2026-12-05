@@ -266,8 +266,45 @@ def run_manuscript_lt_stage3(manuscript: str, page_ids: List[str], workers: int 
         entry["indexed_pages"] = processed_pids
         entry["page_count"] = len(processed_pids)
     lt_cat["alphabet"].sort(key=lambda a: (-a.get("frequency", 0), a["rank"]))
+    old_to_new: Dict[str, str] = {}
     for rk, a in enumerate(lt_cat["alphabet"], 1):
+        new_tid = f"G{rk:02d}"
+        old_to_new[a["type_id"]] = new_tid
+        a["type_id"] = new_tid
         a["rank"] = rk
+        a["cluster_index"] = rk
+        if isinstance(a.get("corpus_match"), dict):
+            a["corpus_match"]["archetype_id"] = new_tid
+    if rk <= len(lt_cat.get("euler_alphabet", [])):
+        pass
+    if "euler_alphabet" in lt_cat:
+        e_by_idx = {e.get("sprite_grid_index"): e for e in lt_cat["euler_alphabet"]}
+        new_euler = []
+        for a in lt_cat["alphabet"]:
+            e = dict(e_by_idx.get(a.get("sprite_grid_index"), a))
+            e["type_id"] = a["type_id"]
+            e["rank"] = a["rank"]
+            e["frequency"] = a["frequency"]
+            e["percentage"] = a["percentage"]
+            new_euler.append(e)
+        lt_cat["euler_alphabet"] = new_euler
+
+    # Remap page JSONs so G01..Gnn on every page match strict descending frequency order!
+    if any(k != v for k, v in old_to_new.items()):
+        pages_dir = ATLAS_DIR / manuscript / "pages"
+        for pid in processed_pids:
+            jf = pages_dir / f"{pid}.json"
+            if not jf.exists():
+                continue
+            pdata = json.loads(jf.read_text(encoding="utf-8"))
+            for pl in pdata.get("lt_stage3_placements", []):
+                pl["type_id"] = old_to_new.get(pl.get("type_id", ""), pl.get("type_id", ""))
+            for w_obj in pdata.get("words", []):
+                if "lt_sequence" in w_obj:
+                    w_obj["lt_sequence"] = [old_to_new.get(t, t) for t in w_obj["lt_sequence"]]
+            tmp = jf.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(pdata, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(jf)
 
     out_cat = ATLAS_DIR / manuscript / f"{manuscript}_lt_catalogue.json"
     out_cat.write_text(json.dumps(lt_cat, indent=2, ensure_ascii=False), encoding="utf-8")

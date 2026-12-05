@@ -1212,14 +1212,10 @@ def generate_explorer_html(
         <div id="view-catalogue" style="display: none;">
             <div style="margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
                 <div>
-                    <h2 id="catalogue-title" style="font-size:1.25rem; color:var(--accent);">Canonical Alphabet Archetypes (Gxx) &amp; Elementary Gestemes (Mxx)</h2>
+                    <h2 id="catalogue-title" style="font-size:1.25rem; color:var(--accent);">Canonical Alphabet Archetypes (G01..Gnn)</h2>
                     <p id="catalogue-subtitle" style="color:var(--text-muted); font-size:0.82rem; margin-top:2px;">
-                        Two-tier causal Forger dictionary: Elementary Scribal Gestemes (<code>M01..Mnn</code>) composed via MDL &amp; Occam's Razor into Emergent Canonical Glyph Archetypes (<code>G01..Gnn</code>).
+                        Unsupervised emergent alphabet: true learned character sprites paired with physical-millimeter Calligraphic Ductus, Euler-Bernoulli Skeleton &amp; EVA reference correspondence.
                     </p>
-                </div>
-                <div class="nav-tabs" style="background:#0b1329; border:1px solid #334155; padding:3px; border-radius:8px; display:flex; gap:4px;">
-                    <button id="btn-cat-glyphs" class="tab-btn active" onclick="setCatalogueTier('glyphs')" style="padding:5px 12px; font-size:0.78rem; font-weight:bold;">🏛️ Glyph Archetypes (Gxx)</button>
-                    <button id="btn-cat-gestemes" class="tab-btn" onclick="setCatalogueTier('gestemes')" style="padding:5px 12px; font-size:0.78rem; font-weight:bold;">✒️ Elementary Gestemes (Mxx)</button>
                 </div>
             </div>
             <div class="catalogue-grid" id="catalogue-grid"></div>
