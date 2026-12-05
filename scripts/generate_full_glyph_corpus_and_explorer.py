@@ -2040,11 +2040,13 @@ def generate_explorer_html(
                     page.lines = fullData.lines || [];
                     page.words = fullData.words || [];
                     page.glyphs = fullData.glyphs || [];
+                    page.lt_stage3_placements = fullData.lt_stage3_placements || [];
                     page.yield_report = fullData.yield_report || {{}};
                     pageLoadCache.set(cacheKey, {{
                         lines: page.lines,
                         words: page.words,
                         glyphs: page.glyphs,
+                        lt_stage3_placements: page.lt_stage3_placements,
                         yield_report: page.yield_report
                     }});
                 }}
