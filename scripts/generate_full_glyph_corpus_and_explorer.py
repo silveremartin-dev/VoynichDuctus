@@ -2464,10 +2464,46 @@ def generate_explorer_html(
         let neuralInkPageKey = '';
         const ltCatalogues = {{ voynich: null, seraphinianus: null }};
         const ltCatalogueLoading = {{ voynich: false, seraphinianus: false }};
+        const ltSpriteSheets = {{ voynich: null, seraphinianus: null }};
+
+        function buildTintedSpriteCanvas(img, isVoynich) {{
+            const c = document.createElement('canvas');
+            c.width = img.naturalWidth;
+            c.height = img.naturalHeight;
+            const cx = c.getContext('2d');
+            cx.drawImage(img, 0, 0);
+            const id = cx.getImageData(0, 0, c.width, c.height);
+            const d = id.data;
+            const rInk = isVoynich ? 42 : 20;
+            const gInk = isVoynich ? 26 : 20;
+            const bInk = isVoynich ? 14 : 26;
+            for (let i = 0; i < d.length; i += 4) {{
+                const v = d[i]; // 0..255 white=ink
+                // Crisp alpha curve: remove faint <32 background dust, keep full rich calligraphic ink
+                const a = v < 32 ? 0 : Math.min(255, Math.round(((v - 32) / 195.0) * 255));
+                d[i] = rInk;
+                d[i + 1] = gInk;
+                d[i + 2] = bInk;
+                d[i + 3] = a;
+            }}
+            cx.putImageData(id, 0, 0);
+            return c;
+        }}
 
         function ensureLtCatalogueLoaded(ms) {{
-            if (!ms || ltCatalogues[ms] || ltCatalogueLoading[ms]) return;
+            if (!ms || (ltCatalogues[ms] && ltSpriteSheets[ms]) || ltCatalogueLoading[ms]) return;
             ltCatalogueLoading[ms] = true;
+            const isVoynich = (ms === 'voynich');
+            if (!ltSpriteSheets[ms]) {{
+                const sImg = new Image();
+                sImg.onload = () => {{
+                    ltSpriteSheets[ms] = buildTintedSpriteCanvas(sImg, isVoynich);
+                    if (canvasRenderMode === 'forger_canonical' && currentMs === ms) {{
+                        drawCanvasOverlay();
+                    }}
+                }};
+                sImg.src = `${{ms}}/${{ms}}_lt_sprites.png`;
+            }}
             fetch(`${{ms}}/${{ms}}_lt_catalogue.json`)
                 .then(r => (r.ok ? r.json() : null))
                 .then(cat => {{
@@ -2750,34 +2786,46 @@ def generate_explorer_html(
                 const pxPerMm = canvas.height / folioHmm;
                 const inkCol = isVoynich ? '#322114' : '#18181e';
 
-                // Direct Learnable Typewriter Stage 3 path (when model_best.pth placements exist on this page!)
+                // Direct Learnable Typewriter Stage 3 path (stamps the TRUE high-fidelity learned sprites!)
                 if (canvasRenderMode === 'forger_canonical' && page && Array.isArray(page.lt_stage3_placements) && page.lt_stage3_placements.length > 0) {{
                     ensureLtCatalogueLoaded(currentMs);
                     const ltPack = ltCatalogues[currentMs];
+                    const spriteCvs = ltSpriteSheets[currentMs];
                     if (ltPack && ltPack.map) {{
                         ctx.save();
-                        ctx.globalAlpha = 0.95;
+                        ctx.globalAlpha = 0.96;
+                        const lineHmm = isVoynich ? 4.6 : 5.6;
                         page.lt_stage3_placements.forEach(pl => {{
                             const arch = ltPack.map[pl.type_id];
-                            if (!arch || !Array.isArray(arch.canonical_strokes_mm)) return;
+                            if (!arch) return;
                             const gcx = pl.cx_px * scaleX;
                             const gcy = pl.cy_px * scaleY;
                             const spm = (pl.s_px_per_mm || pxPerMm) * 0.5 * (scaleX + scaleY);
-                            arch.canonical_strokes_mm.forEach(stMm => {{
-                                const ptsPx = stMm.map(p => [gcy + p[0] * spm, gcx + p[1] * spm, Math.max(1.3, (p[2] || 0.30) * spm)]);
-                                drawForgerStrokeRibbon(ctx, ptsPx, inkCol, isVoynich);
-                            }});
+                            if (spriteCvs && typeof arch.sprite_grid_index === 'number') {{
+                                const idx = arch.sprite_grid_index;
+                                const sx = 2 + (idx % 5) * 46;
+                                const sy = 2 + Math.floor(idx / 5) * 58;
+                                // Exact physical scale: 56x44 sprite in a 64px-tall line
+                                const lineHpx = lineHmm * spm;
+                                const dstH = lineHpx * (56.0 / 64.0);
+                                const dstW = lineHpx * (44.0 / 64.0);
+                                ctx.drawImage(spriteCvs, sx, sy, 44, 56, gcx - 0.5 * dstW, gcy - 0.5 * dstH, dstW, dstH);
+                            }} else if (Array.isArray(arch.canonical_strokes_mm)) {{
+                                arch.canonical_strokes_mm.forEach(stMm => {{
+                                    const ptsPx = stMm.map(p => [gcy + p[0] * spm, gcx + p[1] * spm, Math.max(1.3, (p[2] || 0.30) * spm)]);
+                                    drawForgerStrokeRibbon(ctx, ptsPx, inkCol, isVoynich);
+                                }});
+                            }}
                         }});
                         ctx.restore();
                         // Subtle status pill on canvas top-left
                         ctx.save();
-                        ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
-                        ctx.fillRect(14, 14, 520, 34);
+                        ctx.fillStyle = 'rgba(15, 23, 42, 0.80)';
+                        ctx.fillRect(14, 14, 560, 34);
                         ctx.fillStyle = '#34d399';
                         ctx.font = 'bold 16px system-ui, sans-serif';
-                        ctx.fillText(`Learnable Typewriter Stage 3  ·  ${{page.lt_stage3_placements.length}} glyphs  ·  ${{ltPack.size}} learned sprites`, 24, 36);
+                        ctx.fillText(`Learnable Typewriter Stage 3 (True Sprites)  ·  ${{page.lt_stage3_placements.length}} glyphs  ·  ${{ltPack.size}} sprites`, 24, 36);
                         ctx.restore();
-                        // Skip legacy Ward Stage 3 block below
                         return;
                     }}
                 }}
