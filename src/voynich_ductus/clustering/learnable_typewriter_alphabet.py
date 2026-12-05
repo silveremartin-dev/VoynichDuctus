@@ -99,9 +99,30 @@ class LearnableTypewriterAlphabetBuilder:
             return np.zeros_like(up), None
 
         clean = np.zeros_like(raw_bin)
+        h_up = up.shape[0]
+        # Identify main body component(s) in the central text band (18%..82% of tile height)
+        central_areas = []
+        for lbl_idx in range(1, num_l):
+            cy_i = float(stats[lbl_idx, cv2.CC_STAT_TOP]) + 0.5 * float(stats[lbl_idx, cv2.CC_STAT_HEIGHT])
+            if 0.16 * h_up <= cy_i <= 0.84 * h_up:
+                central_areas.append(int(stats[lbl_idx, cv2.CC_STAT_AREA]))
+        if not central_areas:
+            # Pure neighbor-line ascender/descender smudge at top/bottom edge -> reject!
+            return np.zeros_like(up), None
+        ref_area = max(central_areas)
+
         for lbl_idx in range(1, num_l):
             area = int(stats[lbl_idx, cv2.CC_STAT_AREA])
-            if area >= max(18, int(0.06 * max_area)):
+            y0_i = int(stats[lbl_idx, cv2.CC_STAT_TOP])
+            h_i = int(stats[lbl_idx, cv2.CC_STAT_HEIGHT])
+            y1_i = y0_i + h_i
+            cy_i = y0_i + 0.5 * h_i
+            # Reject disconnected neighbor-line smudges hugging the extreme top or bottom border
+            if (y1_i <= int(0.22 * h_up) and cy_i < 0.16 * h_up) or (y0_i >= int(0.78 * h_up) and cy_i > 0.84 * h_up):
+                continue
+            if (y0_i <= 2 and cy_i < 0.18 * h_up and h_i < 0.30 * h_up) or (y1_i >= h_up - 2 and cy_i > 0.82 * h_up and h_i < 0.30 * h_up):
+                continue
+            if area >= max(18, int(0.06 * ref_area)):
                 clean[labels == lbl_idx] = 1
 
         ys, xs = np.where(clean > 0)
@@ -128,6 +149,36 @@ class LearnableTypewriterAlphabetBuilder:
                     clean[dt_c >= core_r] = 0
 
         return clean, (y0, x0, y1, x1)
+
+    def export_clean_sprite_sheet(self, masks_png_path: Path, out_png_path: Path) -> Path:
+        """Masks out disconnected neighbor-line edge smudges while preserving 100% of soft calligraphic anti-aliasing."""
+        grid = cv2.imread(str(masks_png_path), cv2.IMREAD_GRAYSCALE)
+        if grid is None:
+            raise FileNotFoundError(f"Could not read sprite sheet: {masks_png_path}")
+        out = grid.copy()
+        H, W = grid.shape[:2]
+        step_y = self.tile_h + self.pad
+        step_x = self.tile_w + self.pad
+        nrows = max(1, (H - self.pad) // step_y)
+        ncols = max(1, (W - self.pad) // step_x)
+        for r in range(nrows):
+            for c in range(ncols):
+                y0 = self.pad + r * step_y
+                x0 = self.pad + c * step_x
+                y1, x1 = y0 + self.tile_h, x0 + self.tile_w
+                if y1 > H or x1 > W:
+                    continue
+                tile = grid[y0:y1, x0:x1]
+                clean_up, _ = self._clean_sprite_mask(tile)
+                if not np.any(clean_up):
+                    out[y0:y1, x0:x1] = 0
+                else:
+                    # Dilate clean mask slightly to keep soft anti-aliased halo around real strokes, zero out edge smudges
+                    keep = cv2.resize(clean_up.astype(np.uint8) * 255, (self.tile_w, self.tile_h), interpolation=cv2.INTER_AREA)
+                    keep = cv2.dilate((keep > 24).astype(np.uint8), np.ones((5, 5), np.uint8))
+                    out[y0:y1, x0:x1] = np.where(keep > 0, tile, 0)
+        cv2.imwrite(str(out_png_path), out)
+        return out_png_path
 
     @staticmethod
     def _is_layout_rule_artifact(mask: np.ndarray, bbox: Tuple[int, int, int, int]) -> bool:
