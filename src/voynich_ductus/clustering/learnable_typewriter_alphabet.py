@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import cv2
 import numpy as np
 
+from voynich_ductus.clustering.corpus_matcher import CorpusCorrespondenceMatcher
 from voynich_ductus.clustering.glyph_catalogue import GlyphCatalogue
 from voynich_ductus.ingestion.metric_scale import MetricScaleCalibration
 from voynich_ductus.vectorizer.calligraphic_tracker import CalligraphicVectorizer
@@ -316,6 +317,21 @@ class LearnableTypewriterAlphabetBuilder:
                 f"{'TALL' if tight_h_mm >= 2.8 else ('WIDE' if tight_w_mm >= 2.6 else 'CORE')}_SCRIPT__"
                 f"{'LOOP' if loops >= 1 else 'OPEN'}"
             )
+            scheme_matches = CorpusCorrespondenceMatcher.match_all_schemes(
+                corpus_type=manuscript_type,
+                archetype_id=type_id,
+                mean_strokes=float(len(quill_strokes)),
+                mean_width=float(x1 - x0),
+                mean_height=float(y1 - y0),
+                frequency_rank=rank,
+                cluster_glyphs=[{
+                    "loop_count": loops,
+                    "height_mm": tight_h_mm,
+                    "width_mm": tight_w_mm,
+                    "strokes": quill_strokes,
+                }],
+            )
+            primary_match = scheme_matches.get("eva" if not is_serafini else "serafini", {})
             entry = {
                 "type_id": type_id,
                 "rank": rank,
@@ -348,7 +364,8 @@ class LearnableTypewriterAlphabetBuilder:
                 "outliers_count": 0,
                 "outlier_ratio": 0.0,
                 "sample_instances": [],
-                "corpus_match": {},
+                "corpus_match": primary_match,
+                "scheme_matches": scheme_matches,
             }
             alphabet_entries.append(entry)
 

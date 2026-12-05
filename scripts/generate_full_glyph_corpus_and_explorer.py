@@ -4659,6 +4659,13 @@ def generate_explorer_html(
             const gestList = gestCat.gestemes || [];
             const grid = document.getElementById('catalogue-grid');
             const subEl = document.getElementById('catalogue-subtitle');
+            const bGest = document.getElementById('btn-cat-gestemes');
+            if (bGest) {{
+                bGest.style.display = (gestList.length > 0 && !ltRaw) ? 'inline-block' : 'none';
+            }}
+            if (ltRaw && currentCatalogueTier === 'gestemes') {{
+                currentCatalogueTier = 'glyphs';
+            }}
 
             if (currentCatalogueTier === 'gestemes') {{
                 if (subEl) {{
