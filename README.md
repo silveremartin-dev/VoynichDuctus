@@ -56,7 +56,16 @@ Give `VoynichDuctus` raw scans of any manuscript—whether historical, undeciphe
      1. **Quill Calligraphic Bézier Silhouette Fit (40° Nib)**: Crossing-preserving topological centerline extraction + 11-o'clock loop rings + normal-axis silhouette centering + residual uncovered-ink recovery + `IoU`-optimal 40° beveled quill width calibration (`IoU = 0.607`, `Recall = 77.9%` across HD Voynich glyphs).
      2. **Euler-Bernoulli Topological Skeleton**: Pure 1D Medial Axis Transform + `NetworkX` graph junction resolver minimizing bending energy $\int \kappa^2(s)\,ds$.
 3. **Automatic Unsupervised Alphabet & Graphical Archetype Induction**:
-   - Without knowing what alphabet is written on the page, the engine projects every extracted glyph into a joint visual, kinematic, and topological space (**post-`StandardScaler` kinematic ductus descriptors + metric millimeter scale bands + 16-D PCA projection of Meta DINOv2 ViT 768-D embeddings**) and induces **Dual Canonical Alphabets** (independently for **Quill 40° / Ribbon** and **Euler-Bernoulli Skeleton**) with live synchronized counts computed across all active processed pages (no extrapolated totals).
+   - Without knowing what alphabet is written on the page, **Stage 3 (`ysig/learnable-typewriter`, direct `model_best.pth` inference)** discovers whole-character emergent sprites (`G01..Gnn`) end-to-end directly from clean text lines (zero EVA / zero human labels), stamps high-fidelity learned sprites at exact sub-pixel STN coordinates (`🏛️ 3. Canonical Gxx`), and pairs every archetype in the **Canonical Alphabet** tab with its **Physical-mm Calligraphic Ductus** (`40°` goose quill / continuous cursive ribbon) and comparative **Euler-Bernoulli Skeleton** (`LearnableTypewriterAlphabetBuilder`).
+
+### Who Does What & How — The Converged 3-Stage Architecture
+
+| Stage & Explorer View | Core Python Modules / Scripts | What It Does & How It Works | Output & Role |
+| :--- | :--- | :--- | :--- |
+| **Stage 1 — Clean Ink Field**<br>(`1. Scan` + `🧠 Neural Ink`) | `RectoVersoBleedRemover`<br>`NeuralHistoricalBinarizer` (U-Net v4)<br>`scripts/run_full_codex_forger.py` | **Voynich:** Aligns each folio's horizontally flipped verso to subtract show-through, then applies our self-supervised 4-channel Residual U-Net (`RGB + 21 px Black Top-Hat`) with 8-connected **hysteresis tail preservation**.<br>**Seraphinianus:** Auto-redresses sideways 90° plates + `2×` low-DPI upscaling. | Produces pure `#FFFFFF` background + jet-black ink maps (`<fid>_neural_ink.png`) with 100% preserved quill tails (*déliés*) and zero verso leaf bleed. |
+| **Stage 2 — Scribal Kinematics**<br>(`2. Forger Bézier`) | `ForgerWordEngine`<br>`CalligraphicVectorizer`<br>`JunctionResolver` | Reconstructs free, word-level scribal trajectories strictly in **physical millimeters** (`40°` split goose quill on Voynich, 1–4 strokes; continuous cursive ribbon + Piste 3 plugged-loop recovery on Seraphinianus) alongside comparative **Euler-Bernoulli** skeletons. | Recovers **how the scribe moved the pen** (stroke order, pen lifts, *pleins et déliés*, curvature). |
+| **Stage 3 — Emergent Alphabet & Retro-Writing**<br>(`3. Canonical Gxx` & `Canonical Alphabet`) | `scripts/export_learnable_typewriter_datasets.py`<br>`notebooks/VoynichDuctus_Official_Learnable_Typewriter_Colab.ipynb`<br>`scripts/run_learnable_typewriter_stage3.py`<br>`LearnableTypewriterAlphabetBuilder` | Trains `ysig/learnable-typewriter` (`H=64`, `pooling_on_width=8`, `56×44` sprites, `color=0.04`) blindly on clean lines, then runs direct local `model_best.pth` inference with **sub-pixel STN asymmetry compensation** to stamp true learned sprites (`lt_stage3_placements` + word `lt_sequence`) and vectorize every sprite to physical-mm SVGs. | Discovers **whole canonical letters** (zero EVA, zero Lego fragments), rewrites pages faithfully in Mode 3, and unifies **Learned Sprite + Calligraphic Ductus + Euler-Bernoulli** in *Canonical Alphabet*. |
+| **Explorer & Diagnostics**<br>(`grand_glyph_explorer.html`) | `scripts/build_dynamic_grand_explorer.py`<br>`scripts/generate_full_glyph_corpus_and_explorer.py`<br>`BenchmarkSuite` | Compiles all 225 Voynich folios + 352 Seraphinianus pages, live `H1/H2/Hurst/LZMA/Markov` diagnostics, and interactive HTML workbench (`launch_explorer.bat`). | Zero-dependency interactive local web lab on `http://localhost:8000/grand_glyph_explorer.html`. |
 
 ### Why Two Flagship Codices? (Voynich MS vs. Codex Seraphinianus) — And Why It Extends to Any Project
 
@@ -344,7 +353,7 @@ In Panel 4 of the Explorer, the number of physical components $N$ extracted insi
 Every execution of `scripts/build_dynamic_grand_explorer.py` dynamically recomputes and injects the exact corpus counts and `BenchmarkSuite` diagnostics from `data/processed/atlas_dataset/` into both `grand_glyph_explorer.html` and the block below (zero hardcoded statistics):
 
 <!-- LIVE_CORPUS_STATS_START -->
-*Auto-synchronized from `data/processed/atlas_dataset/` on `2026-12-04 17:11:53` via `scripts/build_dynamic_grand_explorer.py`:*
+*Auto-synchronized from `data/processed/atlas_dataset/` on `2026-12-05 01:16:53` via `scripts/build_dynamic_grand_explorer.py`:*
 
 | Metric / Database Scope | Voynich Manuscript (Beinecke MS 408 · 225 mm) | Codex Seraphinianus (1981 · 350 mm) |
 | :--- | :--- | :--- |

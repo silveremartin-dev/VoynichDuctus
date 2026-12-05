@@ -1407,38 +1407,38 @@ def generate_explorer_html(
                     <div class="methodology-card">
                         <h3>🧬 Causal Word-Ductus-First ("Forger") Pipeline</h3>
                         <div style="background:#090d16; border:1px solid #1e293b; border-radius:6px; padding:12px; margin-top:8px; line-height:1.6; font-size:0.79rem;">
-                            <div><strong style="color:#10b981;">1. Clean Ink Support Without Parchment Noise:</strong> Voynich uses iron-gall blue+green luminance with a morphological <code>Black Top-Hat</code> filter (~<code>1.1 mm</code>) that strips broad parchment stains and verso show-through while keeping interior loop holes open. Seraphinianus automatically redresses sideways 90° plates and applies <code>2&times;</code> bicubic upscaling on low-DPI scans (&lt; 9 px/mm) so tight cursive <code>'e'</code> loops open naturally.</div>
-                            <div style="margin-top:6px;"><strong style="color:#38bdf8;">2. Single Converged Clean-Room Architecture:</strong> Earlier exploratory heuristics (<code>A / B / C</code>) and blurry <code>24&times;24</code> EM stamp overwrites have been retired in favor of a single clean-room pipeline: trace continuous word ductus first in physical millimeters, compose glyphs via physical touch &amp; gallows disentanglement, and induce emergent canonical archetypes (<code>G01..Gnn</code>) with <code>48&times;48</code> consensus medoids.</div>
+                            <div><strong style="color:#10b981;">1. Clean Ink Support Without Parchment Noise (Stage 1):</strong> On Voynich, <code>RectoVersoBleedRemover</code> aligns each folio's horizontally flipped verso to subtract show-through, then our self-supervised <code>NeuralHistoricalBinarizer</code> (4-channel RGB + Black Top-Hat Residual U-Net v4 with 8-connected hysteresis tail preservation) outputs crisp jet-black iron-gall ink on pure <code>#FFFFFF</code> without amputating thin pen tails (inspectable live via <code>🧠 Neural Ink (U-Net v4)</code>). Seraphinianus automatically redresses sideways 90° plates and applies <code>2&times;</code> bicubic upscaling on low-DPI scans (&lt; 9 px/mm).</div>
+                            <div style="margin-top:6px;"><strong style="color:#38bdf8;">2. Converged 3-Stage Architecture (Who Does What &amp; How):</strong> <strong>Stage 1 (<code>1. Scan</code>)</strong> isolates clean ink; <strong>Stage 2 (<code>2. Forger Bézier</code>)</strong> reconstructs free scribal kinematics in physical millimeters (40° goose quill / continuous cursive ribbon); <strong>Stage 3 (<code>3. Canonical Gxx</code> + <code>Canonical Alphabet</code>)</strong> runs direct <em>Learnable Typewriter</em> (<code>ysig/learnable-typewriter</code>, <code>model_best.pth</code>) end-to-end whole-glyph discovery with zero EVA priors, stamping true learned sprites at exact sub-pixel STN coordinates and pairing every archetype with its physical-mm Calligraphic &amp; Euler-Bernoulli ductus.</div>
                         </div>
 
-                        <h3 style="margin-top:16px;">⚙️ The 3-Stage Closed-Loop Segmentation &amp; Derendering Pipeline</h3>
+                        <h3 style="margin-top:16px;">⚙️ The 3-Stage Converged Paleography Pipeline (Who Does What &amp; How)</h3>
                         <table class="methodology-table">
                             <thead>
                                 <tr>
-                                    <th>Stage</th>
-                                    <th>Module</th>
-                                    <th>Mathematical Mechanism</th>
-                                    <th>Paleographic Guarantee</th>
+                                    <th>Stage &amp; UI Mode</th>
+                                    <th>Core Modules</th>
+                                    <th>How It Works (Mechanism)</th>
+                                    <th>Role &amp; Scientific Guarantee</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 <tr>
-                                    <td><strong style="color:#38bdf8;">1. Clean Ink Field &amp; Orientation Pre-Processing</strong></td>
-                                    <td><code>ForgerWordEngine</code></td>
-                                    <td><strong>Voynich:</strong> Blue+green iron-gall luminance + morphological <em>Black Top-Hat</em> (~1.1 mm) to strip broad parchment stains &amp; verso show-through while protecting closed bowls.<br><strong>Seraphinianus:</strong> Automatic 90° upright redressment of sideways scans + <code>2&times;</code> bicubic upscaling on low-DPI (&lt; 9 px/mm) crops so tight cursive <code>'e'</code> eyes open naturally.</td>
-                                    <td>100% folio-agnostic, zero hardcoded folio rules, clean ink support without parchment grain artifacts.</td>
+                                    <td><strong style="color:#38bdf8;">Stage 1 — Clean Ink Field<br>(<code>1. Scan</code> + <code>🧠 Neural Ink</code>)</strong></td>
+                                    <td><code>RectoVersoBleedRemover</code> &amp; <code>NeuralHistoricalBinarizer</code> (U-Net v4)</td>
+                                    <td><strong>Voynich:</strong> Coarse 8&times;6 parchment background + flipped-verso bleed subtraction, followed by a self-supervised 4-channel Residual U-Net (RGB + 21 px Black Top-Hat) with 8-connected hysteresis tail preservation.<br><strong>Seraphinianus:</strong> Automatic 90° upright redressment of sideways plates + <code>2&times;</code> low-DPI upscaling.</td>
+                                    <td>Erases parchment foxing, water stains &amp; green verso leaves to pure <code>#FFFFFF</code> while preserving 100% of thin calligraphic tails (<em>déliés</em>).</td>
                                 </tr>
                                 <tr>
-                                    <td><strong style="color:#10b981;">2. Dual Pen-Nib Ductus Vectorization</strong></td>
-                                    <td><code>CalligraphicVectorizer</code></td>
-                                    <td><strong>Voynich (40° split quill):</strong> 1–4 honest strokes/letter (2-stroke descending <code>'o'</code>, straight vertical gallows stems first, 0.65 mm max nib).<br><strong>Seraphinianus (cursive):</strong> Tangent-continuous Eulerian traversal at crossings (smooth figure-8s) with arc-length-proportional sampling (no fixed 140-pt cap).</td>
-                                    <td>Single clean C² smoothing pass alongside comparative <strong>Euler-Bernoulli</strong> skeleton, zero contradictory post-passes.</td>
+                                    <td><strong style="color:#10b981;">Stage 2 — Scribal Kinematics<br>(<code>2. Forger Bézier</code>)</strong></td>
+                                    <td><code>ForgerWordEngine</code>, <code>CalligraphicVectorizer</code> &amp; <code>JunctionResolver</code></td>
+                                    <td><strong>Voynich (40° split quill):</strong> 1–4 strokes/glyph, straight vertical gallows stems first, 0.65 mm max nib.<br><strong>Seraphinianus (cursive):</strong> Tangent-continuous Eulerian traversal at crossings + Piste 3 plugged-loop recovery.</td>
+                                    <td>Recovers physical-millimeter pen trajectories, stroke ordering, pleins/déliés, and comparative <strong>Euler-Bernoulli</strong> topological skeletons.</td>
                                 </tr>
                                 <tr>
-                                    <td><strong style="color:#c084fc;">3. Glyph Composition, Canonical Alphabet &amp; Closed-Loop Refinement</strong></td>
-                                    <td><code>ForgerGlyphComposer</code>, <code>GlyphCatalogue</code> &amp; <code>ClosedLoopStage3Refiner</code></td>
-                                    <td>Reunites split half-letters (<code>&le; 0.36 mm</code> or X-overlap), induces emergent archetypes (<code>G01..Gnn</code>) via DINOv2 + crisp <code>40&times;40</code> Bézier Ward-Fisher clustering with <code>48&times;48</code> consensus medoids, then runs <strong>Closed-Loop Analysis-by-Synthesis</strong>: <em>Level A</em> local <code>(dx, dy, sx, sy)</code> registration &amp; conservative reassignment (<code>+8%</code> IoU guard) + <em>Level B</em> dictionary-guided 1D Viterbi DP word re-segmentation (<code>+3%</code> monotonic word-IoU gate).</td>
-                                    <td>Strict monotonic IoU guarantee (zero regressions), 100% lossless Stage 2 stroke preservation, 100%-coverage Canonical Gxx folio retro-writing.</td>
+                                    <td><strong style="color:#c084fc;">Stage 3 — Emergent Alphabet &amp; Retro-Writing<br>(<code>3. Canonical Gxx</code> &amp; <code>Canonical Alphabet</code>)</strong></td>
+                                    <td><code>LearnableTypewriter</code> (<code>model_best.pth</code>) &amp; <code>LearnableTypewriterAlphabetBuilder</code></td>
+                                    <td>End-to-end unsupervised line reconstruction (<code>H=64</code>, <code>pooling_on_width=8</code>, full-height <code>56&times;44</code> U-Net sprites, zero EVA labels) predicts whole-character sprite IDs &amp; exact sub-pixel STN coordinates (<code>lt_stage3_placements</code> + word <code>lt_sequence</code>), stamping true learned sprites in Mode 3 and pairing each archetype in <em>Canonical Alphabet</em> with its physical-mm Calligraphic &amp; Euler-Bernoulli ductus.</td>
+                                    <td>100% blind whole-glyph discovery (no fragmented Lego strokes), manuscript-faithful Stage 3 retro-writing, unified sprite + ductus archetype cards.</td>
                                 </tr>
                             </tbody>
                         </table>
