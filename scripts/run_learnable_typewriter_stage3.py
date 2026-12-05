@@ -99,16 +99,38 @@ def run_manuscript_lt_stage3(manuscript: str, page_ids: List[str]) -> Dict[str, 
 
         H, W = img_bgr.shape[:2]
         ppm = H / folio_h_mm
-        boxes = []
+        max_lh_px = int((9.5 if is_voynich else 11.0) * ppm)
+        raw_boxes = []
         for ln in pdata.get("lines", []):
             bb = ln.get("bbox")
             if not bb or len(bb) < 4:
                 continue
             ly0, lx0, ly1, lx1 = [int(v) for v in bb[:4]]
+            lh_raw = ly1 - ly0
+            # Strict single-line height gate: reject full-page illustration boxes (e.g. h=2206 px on p012!)
+            if not (int(1.5 * ppm) <= lh_raw <= max_lh_px):
+                continue
+            if (lx1 - lx0) < int(4.0 * ppm):
+                continue
             ly0, lx0 = max(0, ly0 - 4), max(0, lx0 - 6)
             ly1, lx1 = min(H, ly1 + 4), min(W, lx1 + 6)
-            if (ly1 - ly0) >= int(1.5 * ppm) and (lx1 - lx0) >= int(4.0 * ppm):
-                boxes.append((ly0, lx0, ly1, lx1))
+            raw_boxes.append((ly0, lx0, ly1, lx1))
+        # Deduplicate nested sub-lines (> 70% contained inside a wider valid line box)
+        raw_boxes.sort(key=lambda b: -(b[3] - b[1]))
+        boxes = []
+        for b in raw_boxes:
+            by0, bx0, by1, bx1 = b
+            b_area = max(1, (by1 - by0) * (bx1 - bx0))
+            nested = False
+            for kb in boxes:
+                iy = max(0, min(by1, kb[2]) - max(by0, kb[0]))
+                ix = max(0, min(bx1, kb[3]) - max(bx0, kb[1]))
+                if (iy * ix) / float(b_area) >= 0.70:
+                    nested = True
+                    break
+            if not nested:
+                boxes.append(b)
+        boxes.sort(key=lambda b: (b[0], b[1]))
         if not boxes:
             boxes = _group_words_into_strict_lines(pdata.get("words", []), ppm=ppm, img_h=H, img_w=W)
 
