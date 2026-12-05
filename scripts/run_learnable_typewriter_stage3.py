@@ -75,6 +75,17 @@ def run_manuscript_lt_stage3(manuscript: str, page_ids: List[str]) -> Dict[str, 
     lt_cat = builder.build_catalogue_from_sprite_sheet(png_masks, manuscript_type=manuscript)
     by_grid_idx = {a["sprite_grid_index"]: a for a in lt_cat["alphabet"]}
 
+    # Precompute intrinsic ink centroid (cx_44, cy_56) of each 56x44 sprite tile so
+    # asymmetric letters (e.g. final curl, tall gallows) land at their EXACT sub-pixel STN coordinates!
+    raw_tiles = builder.slice_sprite_grid(png_masks)
+    tile_centroids: Dict[int, tuple] = {}
+    for g_idx, tile in enumerate(raw_tiles):
+        ys_t, xs_t = np.where(tile > 80)
+        if len(ys_t) >= 8:
+            tile_centroids[g_idx] = (float(np.mean(xs_t)), float(np.mean(ys_t)))
+        else:
+            tile_centroids[g_idx] = (22.0, 28.0)
+
     pages_dir = ATLAS_DIR / manuscript / "pages"
     freq_counts: Dict[str, int] = {}
     total_placed = 0
@@ -183,12 +194,23 @@ def run_manuscript_lt_stage3(manuscript: str, page_ids: List[str]) -> Dict[str, 
                 ys_m, xs_m = np.where(m > 0.35)
                 if len(ys_m) < 12:
                     continue
-                cell_cx_64 = (ci + 0.5) * cell_stride + (float(np.mean(xs_m)) - 0.5 * win_w)
-                cell_cy_64 = float(np.mean(ys_m))
-                if cell_cx_64 < 0 or cell_cx_64 > rw:
+                # Compensate for intrinsic sprite asymmetry so tile center lands at EXACT STN position!
+                tcx, tcy = tile_centroids.get(sid, (22.0, 28.0))
+                cell_cx_64 = (ci + 0.5) * cell_stride + (float(np.mean(xs_m)) - 0.5 * win_w) - (tcx - 22.0)
+                cell_cy_64 = float(np.mean(ys_m)) - (tcy - 28.0)
+                if cell_cx_64 < -12 or cell_cx_64 > rw + 12:
                     continue
                 px_cx = round(x0 + cell_cx_64 * scale_x, 1)
                 px_cy = round(y0 + cell_cy_64 * scale_y, 1)
+                # Map to enclosing segmented word envelope (preserves exact word boundaries!)
+                matched_wid = None
+                for w_obj in pdata.get("words", []):
+                    wb = w_obj.get("bbox")
+                    if wb and len(wb) >= 4:
+                        wy0, wx0, wy1, wx1 = wb[:4]
+                        if (wy0 - 6) <= px_cy <= (wy1 + 6) and (wx0 - 6) <= px_cx <= (wx1 + 6):
+                            matched_wid = w_obj.get("word_id")
+                            break
                 tid = arch["type_id"]
                 placements.append(
                     {
@@ -197,10 +219,22 @@ def run_manuscript_lt_stage3(manuscript: str, page_ids: List[str]) -> Dict[str, 
                         "cy_px": px_cy,
                         "s_px_per_mm": round(s_px_per_mm, 3),
                         "line_idx": l_idx,
+                        "word_id": matched_wid,
                     }
                 )
                 freq_counts[tid] = freq_counts.get(tid, 0) + 1
                 total_placed += 1
+
+        # Attach reconstructed LT token sequence onto each word object (left-to-right!)
+        by_word: Dict[str, List[Dict[str, Any]]] = {}
+        for pl in placements:
+            wid = pl.get("word_id")
+            if wid:
+                by_word.setdefault(wid, []).append(pl)
+        for w_obj in pdata.get("words", []):
+            wid = w_obj.get("word_id")
+            w_pls = sorted(by_word.get(wid, []), key=lambda p: p["cx_px"])
+            w_obj["lt_sequence"] = [p["type_id"] for p in w_pls]
 
         pdata["lt_stage3_placements"] = placements
         pdata["lt_stage3_count"] = len(placements)
