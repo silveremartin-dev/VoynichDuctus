@@ -2460,6 +2460,27 @@ def generate_explorer_html(
         let canvasRenderMode = 'scan'; // 'scan' | 'forger_free' | 'forger_canonical'
         let neuralInkImageObj = null;
         let neuralInkPageKey = '';
+        const ltCatalogues = {{ voynich: null, seraphinianus: null }};
+        const ltCatalogueLoading = {{ voynich: false, seraphinianus: false }};
+
+        function ensureLtCatalogueLoaded(ms) {{
+            if (!ms || ltCatalogues[ms] || ltCatalogueLoading[ms]) return;
+            ltCatalogueLoading[ms] = true;
+            fetch(`${{ms}}/${{ms}}_lt_catalogue.json`)
+                .then(r => (r.ok ? r.json() : null))
+                .then(cat => {{
+                    if (cat && Array.isArray(cat.alphabet)) {{
+                        const mp = {{}};
+                        cat.alphabet.forEach(a => {{ mp[a.type_id] = a; }});
+                        ltCatalogues[ms] = {{ map: mp, size: cat.alphabet.length }};
+                        if (canvasRenderMode === 'forger_canonical' && currentMs === ms) {{
+                            drawCanvasOverlay();
+                        }}
+                    }}
+                }})
+                .catch(() => {{}})
+                .finally(() => {{ ltCatalogueLoading[ms] = false; }});
+        }}
         const canvasFilterPresets = {{
             crisp: 'contrast(145%) brightness(102%) saturate(90%)',
             sharp: 'contrast(180%) brightness(108%) saturate(75%) drop-shadow(0 0 1px rgba(0,0,0,0.6))',
@@ -2489,6 +2510,9 @@ def generate_explorer_html(
 
         function setCanvasRenderMode(mode) {{
             canvasRenderMode = mode;
+            if (mode === 'forger_canonical') {{
+                ensureLtCatalogueLoaded(currentMs);
+            }}
             const bScan = document.getElementById('btn-cmode-scan');
             const bFree = document.getElementById('btn-cmode-free');
             const bCanon = document.getElementById('btn-cmode-canon');
@@ -2723,6 +2747,39 @@ def generate_explorer_html(
                 const folioHmm = isVoynich ? 225.0 : 350.0;
                 const pxPerMm = canvas.height / folioHmm;
                 const inkCol = isVoynich ? '#322114' : '#18181e';
+
+                // Direct Learnable Typewriter Stage 3 path (when model_best.pth placements exist on this page!)
+                if (canvasRenderMode === 'forger_canonical' && page && Array.isArray(page.lt_stage3_placements) && page.lt_stage3_placements.length > 0) {{
+                    ensureLtCatalogueLoaded(currentMs);
+                    const ltPack = ltCatalogues[currentMs];
+                    if (ltPack && ltPack.map) {{
+                        ctx.save();
+                        ctx.globalAlpha = 0.95;
+                        page.lt_stage3_placements.forEach(pl => {{
+                            const arch = ltPack.map[pl.type_id];
+                            if (!arch || !Array.isArray(arch.canonical_strokes_mm)) return;
+                            const gcx = pl.cx_px * scaleX;
+                            const gcy = pl.cy_px * scaleY;
+                            const spm = (pl.s_px_per_mm || pxPerMm) * 0.5 * (scaleX + scaleY);
+                            arch.canonical_strokes_mm.forEach(stMm => {{
+                                const ptsPx = stMm.map(p => [gcy + p[0] * spm, gcx + p[1] * spm, Math.max(1.3, (p[2] || 0.30) * spm)]);
+                                drawForgerStrokeRibbon(ctx, ptsPx, inkCol, isVoynich);
+                            }});
+                        }});
+                        ctx.restore();
+                        // Subtle status pill on canvas top-left
+                        ctx.save();
+                        ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+                        ctx.fillRect(14, 14, 520, 34);
+                        ctx.fillStyle = '#34d399';
+                        ctx.font = 'bold 16px system-ui, sans-serif';
+                        ctx.fillText(`Learnable Typewriter Stage 3  ·  ${{page.lt_stage3_placements.length}} glyphs  ·  ${{ltPack.size}} learned sprites`, 24, 36);
+                        ctx.restore();
+                        // Skip legacy Ward Stage 3 block below
+                        return;
+                    }}
+                }}
+
                 const allG = getPageGlyphs(page);
                 const activeCatList = getActiveAlphabetList(data[currentMs].catalogue) || [];
                 const archMap = {{}};
