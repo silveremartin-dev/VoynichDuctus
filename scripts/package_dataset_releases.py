@@ -14,9 +14,12 @@ MAX_ZIP_BYTES = 85 * 1024 * 1024  # 85 MB target threshold (well under GitHub 10
 
 def package_subfolder(subfolder_name: str, src_dir: Path, output_dir: Path, prefix: str):
     output_dir.mkdir(parents=True, exist_ok=True)
+    for old_z in output_dir.glob(f"{prefix}_part*.zip"):
+        old_z.unlink()
     json_files = sorted(list((src_dir / subfolder_name / "pages").glob("*.json")))
-    catalogue_files = list((src_dir / subfolder_name).glob("*catalogue*.json"))
-    all_files = catalogue_files + json_files
+    catalogue_files = sorted(list((src_dir / subfolder_name).glob("*catalogue*.json")))
+    sprite_files = sorted(list((src_dir / subfolder_name).glob("*_lt_sprites.png")))
+    all_files = catalogue_files + sprite_files + json_files
 
     print(f"\n[*] Packaging {subfolder_name.upper()} ({len(all_files)} JSON files)...")
 
@@ -111,9 +114,10 @@ def main():
     # 1. Voynich Coordinates + Full-Codex Canonical Alphabet Catalogue
     v_parts = package_subfolder("voynich", atlas_dir, out_release, "voynich_coords")
 
-    # 2. Voynich Public-Domain Folio Scans (Beinecke MS 408)
+    # 2. Voynich Public-Domain Folio Scans + Self-Supervised Neural Ink U-Net v4 Maps (Beinecke MS 408)
     v_jpgs = sorted((atlas_dir / "voynich" / "pages").glob("*.jpg"))
-    v_scan_parts = package_file_list(v_jpgs, atlas_dir, out_release, "voynich_scans", "VOYNICH PUBLIC-DOMAIN SCANS")
+    v_nn = sorted((atlas_dir / "voynich" / "pages").glob("*_neural_ink.png"))
+    v_scan_parts = package_file_list(v_jpgs + v_nn, atlas_dir, out_release, "voynich_scans", "VOYNICH PUBLIC-DOMAIN SCANS & NEURAL INK MAPS")
 
     # 3. Codex Seraphinianus Coordinates + Archetype Catalogue (Derived vectors ONLY, ZERO copyrighted .jpg scans)
     s_parts = package_subfolder("seraphinianus", atlas_dir, out_release, "seraphini_coords")
