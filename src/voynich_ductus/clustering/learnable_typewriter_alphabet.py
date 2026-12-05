@@ -17,6 +17,7 @@ ready to plug directly into `ClosedLoopStage3Refiner` and `grand_glyph_explorer.
 
 from __future__ import annotations
 
+import base64
 import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -249,6 +250,15 @@ class LearnableTypewriterAlphabetBuilder:
                 variable_width=False,
             )
 
+            # Render crisp dark-ink-on-parchment PNG data URI of the TRUE learned sprite for Canonical Alphabet cards
+            up_vis = cv2.resize(tile, (88, 112), interpolation=cv2.INTER_CUBIC).astype(np.float32)
+            alpha_v = np.clip((up_vis - 28.0) / 195.0, 0.0, 1.0)
+            bg_rgb = np.array([232, 240, 246] if not is_serafini else [246, 247, 250], dtype=np.float32)  # BGR
+            ink_rgb = np.array([16, 26, 44] if not is_serafini else [26, 20, 20], dtype=np.float32)  # BGR
+            vis_bgr = np.clip(bg_rgb[None, None, :] * (1.0 - alpha_v[:, :, None]) + ink_rgb[None, None, :] * alpha_v[:, :, None], 0, 255).astype(np.uint8)
+            _ok_png, png_buf = cv2.imencode(".png", vis_bgr)
+            sprite_uri = f"data:image/png;base64,{base64.b64encode(png_buf.tobytes()).decode('ascii')}" if _ok_png else ""
+
             rank += 1
             type_id = f"G{rank:02d}"
             topo = (
@@ -271,6 +281,7 @@ class LearnableTypewriterAlphabetBuilder:
                 "exemplar_id": f"LT_{manuscript_type[:3].upper()}_S{raw_idx:02d}",
                 "exemplar_page_id": "learnable_typewriter",
                 "exemplar_bbox": [y0, x0, y1, x1],
+                "exemplar_crop_uri": sprite_uri,
                 "exemplar_svg_content": quill_svg,
                 "exemplar_euler_svg_content": euler_svg,
                 "canonical_strokes_mm": canonical_strokes_mm,

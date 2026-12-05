@@ -2510,9 +2510,12 @@ def generate_explorer_html(
                     if (cat && Array.isArray(cat.alphabet)) {{
                         const mp = {{}};
                         cat.alphabet.forEach(a => {{ mp[a.type_id] = a; }});
-                        ltCatalogues[ms] = {{ map: mp, size: cat.alphabet.length }};
+                        ltCatalogues[ms] = {{ map: mp, size: cat.alphabet.length, raw: cat }};
                         if (canvasRenderMode === 'forger_canonical' && currentMs === ms) {{
                             drawCanvasOverlay();
+                        }}
+                        if (currentMs === ms && typeof renderCatalogueTab === 'function') {{
+                            renderCatalogueTab();
                         }}
                     }}
                 }})
@@ -4647,8 +4650,10 @@ def generate_explorer_html(
         }}
 
         function renderCatalogueTab() {{
+            ensureLtCatalogueLoaded(currentMs);
             const cat = data[currentMs].catalogue;
-            const activeBundle = getActiveCatalogueBundle(cat);
+            const ltRaw = (ltCatalogues[currentMs] && ltCatalogues[currentMs].raw) ? ltCatalogues[currentMs].raw : null;
+            const activeBundle = ltRaw || getActiveCatalogueBundle(cat);
             const archList = activeBundle.alphabet || [];
             const gestCat = cat.gesteme_catalogue || {{}};
             const gestList = gestCat.gestemes || [];
@@ -4689,7 +4694,11 @@ def generate_explorer_html(
             if (subEl) {{
                 const nPages = activeBundle.indexed_pages_count || cat.indexed_pages_count || 1;
                 const totG = activeBundle.total_glyphs || cat.total_glyphs || 0;
-                subEl.innerHTML = `<strong style="color:var(--accent);">${{archList.length}} Canonical Archetypes (Gxx)</strong> composed from <strong>${{gestList.length}} Elementary Gestemes (Mxx)</strong> across <strong>${{Number(totG).toLocaleString()}}</strong> observed glyphs on <strong>${{nPages}}</strong> Forger workbench page(s) (Continuous Bézier Clustering + Generative Substitutability Gate).`;
+                if (ltRaw) {{
+                    subEl.innerHTML = `<strong style="color:#34d399;">${{archList.length}} Learnable Typewriter Canonical Archetypes (G01..G${{String(archList.length).padStart(2, '0')}})</strong> — End-to-end unsupervised learned sprites (zero EVA / zero human labels) paired with <strong>Physical-mm Calligraphic Ductus</strong> &amp; <strong>Euler-Bernoulli Skeleton</strong> across <strong>${{Number(totG).toLocaleString()}}</strong> Stage 3 placements on <strong>${{nPages}}</strong> active page(s).`;
+                }} else {{
+                    subEl.innerHTML = `<strong style="color:var(--accent);">${{archList.length}} Canonical Archetypes (Gxx)</strong> composed from <strong>${{gestList.length}} Elementary Gestemes (Mxx)</strong> across <strong>${{Number(totG).toLocaleString()}}</strong> observed glyphs on <strong>${{nPages}}</strong> Forger workbench page(s) (Continuous Bézier Clustering + Generative Substitutability Gate).`;
+                }}
             }}
             grid.innerHTML = archList.map(a => {{
                 const cm = getTranslitMatch(a);
