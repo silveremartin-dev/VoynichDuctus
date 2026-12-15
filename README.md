@@ -22,21 +22,23 @@
 - [2. Visual Tour & Interactive Grand Glyph Explorer (`grand_glyph_explorer.html`)](#2-visual-tour--interactive-grand-glyph-explorer-grand_glyph_explorerhtml)
   - [2.1 Synchronized 4-Panel Workbench & Word-Level Ductus Inspector](#21-synchronized-4-panel-workbench--word-level-ductus-inspector)
   - [2.2 Glyph-Level Dual-Ductus Comparison (Quill 40° vs. Euler-Bernoulli Skeleton)](#22-glyph-level-dual-ductus-comparison-quill-40-vs-euler-bernoulli-skeleton)
-  - [2.3 Closed-Loop Generative Typewriter + Viterbi MDL Word Segmentation](#23-closed-loop-generative-typewriter--viterbi-mdl-word-segmentation)
-  - [2.4 Unsupervised Canonical Alphabet & Graphical Symbol Catalogue](#24-unsupervised-canonical-alphabet--graphical-symbol-catalogue)
+  - [2.3 Clean-Room 3-Stage Progression: Scan → Continuous Bézier Ductus → Canonical `Gxx` Rewrite](#23-clean-room-3-stage-progression-scan--continuous-bézier-ductus--canonical-gxx-rewrite)
+  - [2.4 Unsupervised Canonical Alphabet & Medoid Catalogue](#24-unsupervised-canonical-alphabet--medoid-catalogue)
   - [2.5 Cross-Folio Archetype Variations & 1-Click Page Localization](#25-cross-folio-archetype-variations--1-click-page-localization)
-  - [2.6 Codex Seraphinianus: Continuous Cursive Ribbon & Emergent Vector Symbols](#26-codex-seraphinianus-continuous-cursive-ribbon--emergent-vector-symbols)
+  - [2.6 Codex Seraphinianus: Continuous Cursive Ribbon & Authentic Manuscript Medoids](#26-codex-seraphinianus-continuous-cursive-ribbon--authentic-manuscript-medoids)
   - [2.7 Built-In Scientific Methodology, Ductus Calibration & Live Diagnostics](#27-built-in-scientific-methodology-ductus-calibration--live-diagnostics)
 - [3. The Epistemic Trap: Human Transliteration Bias & The Anti-Circularity Firewall](#3-the-epistemic-trap-human-transliteration-bias--the-anti-circularity-firewall)
-- [4. End-to-End 6-Stage Pipeline Architecture](#4-end-to-end-6-stage-pipeline-architecture)
+- [4. End-to-End Converged Architecture & Anti-Circularity Pipeline](#4-end-to-end-converged-architecture--anti-circularity-pipeline)
 - [5. Autonomous Multi-Scale Recognition: From Raw Parchment to Disjoint Words & Word Decomposition](#5-autonomous-multi-scale-recognition-from-raw-parchment-to-disjoint-words--word-decomposition)
-- [6. Scribal Physics & Dual-Ductus Kinematics: Medieval Quill vs. Modern Cursive Ribbon](#6-scribal-physics--dual-ductus-kinematics-medieval-quill-vs-modern-cursive-ribbon)
-- [7. Dual-Engine Ductus & DINOv2 (16-D PCA) Archetype Induction](#7-dual-engine-ductus--dinov2-16-d-pca-archetype-induction)
-- [8. Unsupervised Archetype Induction & Popperian Falsification (Proposition 4)](#8-unsupervised-archetype-induction--popperian-falsification-proposition-4)
-- [9. Live Corpus Statistics, Diagnostics & Scientific Roadmap](#9-live-corpus-statistics-diagnostics--roadmap)
-  - [9.C Scientific & Engineering Roadmap](#c-scientific--engineering-roadmap)
+- [6. Biomechanical Millimeter Quill-Bernoulli Kinematics (`forger_bezier_mm_v6`)](#6-biomechanical-millimeter-quill-bernoulli-kinematics-forger_bezier_mm_v6)
+- [7. Unsupervised Emergent Alphabet Induction (`LearnableTypewriterAlphabetBuilder` & `GlyphCatalogue`)](#7-unsupervised-emergent-alphabet-induction-learnabletypewriteralphabetbuilder--glyphcatalogue)
+- [8. Popperian Falsification (Proposition 4)](#8-popperian-falsification-proposition-4)
+- [9. Live Corpus Statistics, Diagnostics & Roadmap](#9-live-corpus-statistics-diagnostics--roadmap)
+  - [9.A Live Synchronized Database Scope & Information-Theoretic Benchmark](#a-live-synchronized-database-scope--information-theoretic-benchmark)
+  - [9.B Principal Quantitative Results (Forger Closed-Loop & Official Learnable Typewriter)](#b-principal-quantitative-results-forger-closed-loop--official-learnable-typewriter)
+  - [9.C Honest Scientific Self-Critique & Roadmap](#c-honest-scientific-self-critique--roadmap)
 - [10. Extending the Laboratory to New Manuscripts & Writing Systems](#10-extending-the-laboratory-to-new-manuscripts--writing-systems)
-- [11. Installation, CLI & Quickstart](#11-installation-cli--quickstart)
+- [11. Installation, Zero-Recomputation Quickstart & CLI](#11-installation-zero-recomputation-quickstart--cli)
 - [12. Repository Architecture & 4-Tier Data Lifecycle](#12-repository-architecture--4-tier-data-lifecycle)
 - [13. Public Datasets, Archive.org Sources & Copyright Policy](#13-public-datasets-archiveorg-sources--copyright-policy)
 - [14. License](#14-license)
@@ -111,9 +113,9 @@ The pipeline compiles its entire multi-codex output into a standalone, zero-depe
 
 ---
 
-### 2.3 Clean-Room 3-Stage Progression: Scan → Continuous Bézier Ductus → Closed-Loop Canonical `Gxx` Rewrite
+### 2.3 Clean-Room 3-Stage Progression: Scan → Continuous Bézier Ductus → Canonical `Gxx` Rewrite
 
-`VoynichDuctus` runs a **3-Stage Causal Word-Ductus-First ("Forger") Pipeline** followed by **Closed-Loop Analysis-by-Synthesis** (`ClosedLoopStage3Refiner`: Level A local `(dx, dy, sx, sy)` registration & conservative reassignment + Level B dictionary-guided 1D Viterbi DP word re-segmentation):
+`VoynichDuctus` runs a **3-Stage Converged Pipeline**: clean ink extraction (`RectoVersoBleedRemover` + `NeuralHistoricalBinarizer` U-Net v4), causal Word-Ductus-First Bézier kinematics (`ForgerWordEngine` + `CalligraphicVectorizer`), and Stage 3 **Canonical `Gxx` Rewrite**—combining **Official `ysig/learnable-typewriter`** direct `model_best.pth` sprite inference (`scripts/run_learnable_typewriter_stage3.py`) with **Closed-Loop Analysis-by-Synthesis** (`ClosedLoopStage3Refiner`: Level A local `(dx, dy, sx, sy)` registration & Level B 1D Viterbi DP):
 
 ![Codex Seraphinianus 3-Stage Progression](docs/images/09_seraphinianus_stages_1_2_3.png)
 
@@ -163,8 +165,10 @@ Because Voynich Beinecke MS 408 suffers from 600 years of parchment foxing, wate
 ![Canonical Alphabet Archetypes & Standard Transliteration Corpora](docs/images/04_canonical_alphabet_catalogue.png)
 
 *Figure 4 — The **Canonical Alphabet & Corpora** tab (`setTab('catalogue')`):*
-- Displays the naturally emergent Canonical Alphabet (`GlyphCatalogue()`, Kneedle-Fisher selection with zero hardcoded target size) induced from isolated glyphs using kinematic ductus features, 16-D PCA DINOv2 embeddings, topological loop invariants (`0L`, `1L`, `2+L`), and physical millimeter scale bands (`TINY`, `CORE`, `TALL`, `WIDE`).
-- Each archetype card displays `MEDOID SCAN` | `QUILL / RIBBON DUCTUS (mm)` | `EULER-BERNOULLI` (plus `EVA FONT` on Voynich), live observed occurrence counts across processed pages, loop lock badge, and physical dimensions strictly in millimeters (`mm` / `dmm`).
+- Displays the emergent Canonical Alphabet induced with zero human labels:
+  - **Stage 3 Learnable Typewriter Catalogue (`LearnableTypewriterAlphabetBuilder`)**: Whole-character sprites (`G01..G55` on Voynich, `G01..G36` on Seraphinianus) learned end-to-end by `ysig/learnable-typewriter` on clean lines and vectorized into physical-mm Calligraphic Ductus and Euler-Bernoulli SVGs.
+  - **Forger Kinematic Catalogue (`GlyphCatalogue`, Kneedle-Fisher)**: Continuous Bézier winding + 16-D PCA DINOv2 embeddings stratified by physical millimeter scale bands (`TINY`, `CORE`, `TALL`, `WIDE`) with `48×48` consensus medoids.
+- Each archetype card displays `LEARNED SPRITE / MEDOID SCAN` | `QUILL / RIBBON DUCTUS (mm)` | `EULER-BERNOULLI` (plus `EVA FONT` on Voynich), live observed occurrence counts across processed pages, and physical dimensions strictly in millimeters (`mm` / `dmm`).
 
 ---
 
@@ -197,7 +201,7 @@ Because Voynich Beinecke MS 408 suffers from 600 years of parchment foxing, wate
 *Figure 7 — The **📖 Methodology & Help Guide** tab embeds five interactive documentation panes:*
 1. **Interface & Commands**: 4-panel architecture, Word Hysteresis + Envelope preview, and keyboard shortcuts (`◀`/`▶` folios, `Escape` reset).
 2. **Scientific Approach & Sources**: Live database scope per manuscript, Bounded 8-Connected Hysteresis & MST Envelope, `Natural` vs. `InkBoost`, and the 3 BnF Gallica medieval calibration codices.
-3. **Word Segmentation & Ductus**: Formal specification of `GenerativeTypewriterDecomposer` + Biomechanical Millimeter Quill-Bernoulli kinematics and the Anti-Circularity Firewall.
+3. **Word Segmentation & Ductus**: Formal specification of the causal `ForgerWordDecomposer` (`forger_bezier_mm_v6`) + Biomechanical Millimeter Quill-Bernoulli kinematics, Stage 3 `ysig/learnable-typewriter` retro-writing, and the Anti-Circularity Firewall.
 4. **Ductus & Emergent Alphabet Calibration**: Physical millimeter calibration (`225 mm` / `350 mm` / `280 mm`), 40° quill bevel & pressure profiling, and Kneedle-Fisher natural archetype emergence.
 5. **Live Diagnostics & Roadmap**: Dynamically computed database counts, live `BenchmarkSuite` diagnostics (`H₁`, `H₂`, Hurst `H`, `LZMA`, Markov top-1 accuracy), and the scientific roadmap.
 
@@ -215,70 +219,62 @@ When a computational pipeline uses EVA character counts to tune its glyph segmen
 
 ### C. Our Anti-Circularity Firewall (Zero-Ouroboros Guarantee)
 In **VoynichDuctus**, Stages 1 through 4 operate behind an air-tight mathematical quarantine:
-- **Zero Transcription Labels in Upstream Stages**: No EVA, Currier, v101, or Latin labels ever enter `Binarizer`, `SpatialWordPartitioner`, `CalligraphicVectorizer`, `WordScribalEncoder`, `NeuralWordDecomposer`, or `GlyphClusterer`.
+- **Zero Transcription Labels in Upstream Stages**: No EVA, Currier, v101, or Latin labels ever enter `RectoVersoBleedRemover`, `NeuralHistoricalBinarizer`, `Binarizer`, `SpatialWordPartitioner`, `CalligraphicVectorizer`, `ForgerWordEngine`, `ForgerWordDecomposer`, `LearnableTypewriterAlphabetBuilder`, or `GlyphCatalogue`.
 - **Purely Physical & Topological Priors**: Stroke extraction and clustering rely exclusively on ink reflectance, metric millimeter thresholds, Euclidean distance ridges, 40° quill bevel geometry, Euler-Bernoulli bending energy, and self-supervised visual representations (DINOv2).
 - **Downstream Popperian Falsification Only**: Human schemes (EVA, Currier, v101, Voynichese 2014) are loaded strictly in Stages 5 & 6 as external reference targets to measure concordance and expose transcription biases.
 
 ---
 
-## 4. End-to-End 6-Stage Pipeline Architecture
+## 4. End-to-End Converged Architecture & Anti-Circularity Pipeline
 
 ```mermaid
 flowchart TD
-    subgraph S1["Stage 1: Ingestion, Pigment Subtraction & Metric Calibration"]
-        A1["High-Res Manuscript Scans (Voynich / Seraphinianus / BnF / Custom)"] --> A2["Chromatic Pigment Subtraction & Local Adaptive Binarization (Sauvola / Wolf-Jolion)"]
+    subgraph S1["Stage 1: Ingestion, Bleed Subtraction, Neural Ink U-Net v4 & Metric Calibration"]
+        A1["High-Res Manuscript Scans (Voynich / Seraphinianus / BnF / Custom)"] --> A2["Recto/Verso Bleed Removal & Self-Supervised Neural Ink U-Net v4 (Hysteresis Tail Preservation)"]
         A2 --> A3["Physical Metric Calibration (mm / dmm) & SIFT/RANSAC Subpixel Registration"]
         A3 --> A4["Disjoint Spatial Word Partitioner (Voronoi / Watershed: 0 Shared Parchment)"]
     end
 
-    subgraph S2["Stage 2: Closed-Loop Word Segmentation & Bézier Ductus Kinematics"]
-        B1["Disjoint Candidate Cut Lattice (Topological CC + Supralinear Diacritics + EDT Valleys + ||dZ/dx||)"]
-        B2["Generative Typewriter 24x24 Sprite Dictionary + Viterbi Minimum Description Length (MDL)"]
-        B3["Direct Calligraphic Bézier Silhouette Fitting (40° Quill Bevel / 1-Stroke Ribbon)"]
-        B4["Ordered Vector Trajectories (x, y, t, width) & Comparative Euler-Bernoulli Skeleton"]
+    subgraph S2["Stage 2: Causal Forger Bézier Kinematics & Gesteme Composition"]
+        B1["1-Pass Continuous Grayscale Bézier Pursuit (ForgerWordEngine)"]
+        B2["40° Beveled Goose Quill / 1-Stroke Cursive Ribbon + Piste 3 Plugged-Loop Recovery"]
+        B3["Elementary Gestemes (Mxx) & Occam/MDL Glyph Composition (ForgerGlyphComposer)"]
+        B4["Ordered Physical-mm Trajectories (x, y, t, width) & Euler-Bernoulli Skeleton (JunctionResolver)"]
         B1 --> B2 --> B3 --> B4
     end
 
-    subgraph S3["Stage 3: Self-Supervised & Geometric Embeddings"]
-        C1["16-D Invariant Geometric Descriptors (Tortuosity, Aspect Ratio, Entry/Exit Tangents)"]
-        C2["Meta DINOv2 ViT Self-Supervised 768-D Patch Embeddings"]
-        C3["Logarithmic Physical Scale Invariants (log h, log w, log area in mm)"]
-    end
-
-    subgraph S4["Stage 4: Unsupervised Emergent Alphabet Induction"]
-        D1["Hard Topological Loop Partitioning (0L Loopless / 1L Single-Loop / 2+L Multi-Loop)"]
-        D2["Physical Scale Band Stratification (TINY <=1.3mm, CORE, TALL >=3.4mm, WIDE)"]
-        D3["Agglomerative Ward / HDBSCAN Clustering & Outlier Quarantine Bin"]
-        D4["Emergent Canonical Archetype Catalogue (G01, G02, ... G55)"]
-        D1 --> D3 --> D4
-        D2 --> D3
+    subgraph S3["Stage 3: Emergent Alphabet Induction & Retro-Writing"]
+        C1["Official ysig/learnable-typewriter (H=64, 56x44 Sprites, Direct model_best.pth Inference)"]
+        C2["LearnableTypewriterAlphabetBuilder (55 Voynich / 36 Seraphinianus Whole-Char Sprites -> mm SVGs)"]
+        C3["Forger GlyphCatalogue (Continuous Bézier Winding + 16-D PCA DINOv2 + Kneedle-Fisher)"]
+        C4["Closed-Loop Stage 3 Refiner (Level A Affine Registration + Level B 1D Viterbi DP)"]
+        C1 --> C2
+        C3 --> C4
     end
 
     subgraph FIREWALL["🛡️ ANTI-CIRCULARITY FIREWALL (Zero-Ouroboros Quarantine)"]
         direction LR
-        FW["100% Blind to EVA / Currier / Phonetic Assumptions in Stages 1–4"]
+        FW["100% Blind to EVA / Currier / Phonetic Assumptions in Stages 1–3"]
     end
 
-    subgraph S5["Stage 5 & 6: Popperian Falsification & Information-Theoretic Diagnostics"]
+    subgraph S4["Downstream: Popperian Falsification & Information-Theoretic Diagnostics"]
         E1["Proposition 4 Discordance Detector (Physical Strokes N vs Transcribed Letters M)"]
         E2["Formal Diagnostics: Shannon H1/H2, Hurst DFA, Lempel-Ziv LZMA, Markov Order 1-3"]
         E3["External Reference Schemes: EVA, Currier, v101, Voynichese 2014, Serafini Typology"]
         E4["Adversarial Baselines: 15th-c. Latin Herbals, Timm Self-Citation, Rugg Cardan Grille, Noise"]
-        D4 --> E1
-        D4 --> E2
         E3 -.->|Popperian Target| E1
         E4 -.->|Control Baseline| E2
     end
 
-    S1 --> S2 --> S3 --> S4
-    S4 --> FIREWALL --> S5
+    S1 --> S2 --> S3
+    S1 --> C1
+    S3 --> FIREWALL --> S4
 
     style FIREWALL fill:#0f172a,stroke:#e11d48,stroke-width:3px,stroke-dasharray: 5 5,color:#f43f5e
     style S1 fill:#091e17,stroke:#10b981,color:#ecfdf5
     style S2 fill:#0c2d48,stroke:#38bdf8,color:#f0f9ff
-    style S3 fill:#1e1b4b,stroke:#818cf8,color:#e0e7ff
-    style S4 fill:#311042,stroke:#c084fc,color:#fae8ff
-    style S5 fill:#2d1a08,stroke:#f59e0b,color:#fef3c7
+    style S3 fill:#311042,stroke:#c084fc,color:#fae8ff
+    style S4 fill:#2d1a08,stroke:#f59e0b,color:#fef3c7
 ```
 
 ---
@@ -307,14 +303,14 @@ To serve as an automated laboratory across heterogeneous manuscripts, `VoynichDu
 5. **Supralinear Diacritic & Nib Impact Decoupling**:
    - Instantaneous vertical pen touches ($\max(h,w) \le 0.55\text{ mm}$) and floating supralinear accents are decoupled as structured glyph attributes rather than polluting the base character skeleton.
 
-6. **Unified Generative Typewriter + Viterbi MDL Word Decomposition (`GenerativeTypewriterDecomposer`)**:
-   - Constructs a strictly disjoint candidate cut lattice from topological components, supralinear diacritic decoupling ($\le 0.55\text{ mm}$), EDT ink valleys, and 1D reading-axis latent velocity peaks $\|dZ/dx\|$ without ever bisecting closed Euler loops.
-   - Induces a loop-stratified visual sprite dictionary via Ward clustering and decodes each word globally via Viterbi Minimum Description Length (MDL) using pure millimeter width priors.
-   - Every isolated glyph is vectorized into both the **Biomechanical Millimeter Quill-Bernoulli Ductus** and the comparative **Euler-Bernoulli Skeleton**.
+6. **Causal Word-Ductus-First "Forger" Decomposition (`ForgerWordDecomposer` v6) & Direct Stage 3 Learnable Typewriter Inference**:
+   - Reconstructs each continuous grayscale word envelope left-to-right via 1-pass biomechanical Bézier pursuit (`ForgerWordEngine`), discovers elementary scribal Gestemes (`M01..Mnn`), disentangles superposed benched gallows (`cth -> ch + t`) via Occam's Razor, and composes strokes into glyphs via spatial BPE/MDL (`ForgerGlyphComposer`) without premature vertical pixel slicing.
+   - In parallel, Stage 3 (`scripts/run_learnable_typewriter_stage3.py`) runs direct `ysig/learnable-typewriter` `model_best.pth` inference on clean lines to predict whole-character sprites (`G01..Gnn`) at exact sub-pixel STN coordinates.
+   - Every isolated glyph and learned sprite is vectorized into both the **Biomechanical Millimeter Quill-Bernoulli Ductus** and the comparative **Euler-Bernoulli Skeleton**.
 
 ---
 
-## 6. Biomechanical Millimeter Quill-Bernoulli Kinematics (`humanist_quill_mm_v4`)
+## 6. Biomechanical Millimeter Quill-Bernoulli Kinematics (`forger_bezier_mm_v6`)
 
 `CalligraphicVectorizer` and `VectorExporter` operate 100% in physical millimeters (`mm`, zero pixel constants and zero box-relative auto-scaling), enforcing the authentic paleographic laws of each script (detailed in [`docs/PALEOGRAPHIC_CLUES_AND_DUCTUS_GUIDE.md`](docs/PALEOGRAPHIC_CLUES_AND_DUCTUS_GUIDE.md)):
 
@@ -331,12 +327,14 @@ To serve as an automated laboratory across heterogeneous manuscripts, `VoynichDu
 
 ---
 
-## 7. Parameter-Free Emergent Alphabet Induction (`GlyphCatalogue`)
+## 7. Unsupervised Emergent Alphabet Induction (`LearnableTypewriterAlphabetBuilder` & `GlyphCatalogue`)
 
-Instead of hardcoding an expected alphabet size, `GlyphCatalogue()` (`target_alphabet_size=None`) discovers canonical archetypes naturally:
-1. **Strict Topological & Metric Stratification**: Loopless (`0L`), single-loop (`1L`), and multi-loop (`2+L`) glyphs across `TINY / CORE / TALL / WIDE` millimeter bands never mix.
-2. **Post-Scaled Joint Feature Space**: Combines kinematic ductus descriptors, logarithmic millimeter dimensions, and **16-D PCA of 768-D Meta DINOv2 ViT** embeddings (weighted *after* `StandardScaler`).
-3. **Fisher Modal Separation + Kneedle Rate-Distortion Elbow**: Expands Ward dendrograms across strata in decreasing order of the dimensionless Fisher separation-to-dispersion ratio $\rho = \|\mu_L - \mu_R\|_2 / \sigma_{\text{within}}$, selecting $K^*$ automatically at the Kneedle maximum-curvature inflection point of $\text{WCSS}(K)/\text{TSS}$.
+`VoynichDuctus` supports two complementary, 100% label-free alphabet induction engines:
+1. **Stage 3 Official `ysig/learnable-typewriter` (`LearnableTypewriterAlphabetBuilder`)**: Learns whole-character sprite sheets (`56×44` tiles, `H=64`, `pooling_on_width=8`, `color=0.04`) end-to-end on clean text lines (**55/56** active Voynich sprites across 225 folios; **36/36** active Seraphinianus cursive sprites across 326 pages), filters out non-lexical layout artifacts, and vectorizes every learned sprite into physical-millimeter Calligraphic Ductus and Euler-Bernoulli SVGs.
+2. **Parameter-Free Forger Kinematic Induction (`GlyphCatalogue`, `target_alphabet_size=None`)**:
+   - **Continuous Bézier Winding & Physical Scale Bands**: Replaces rigid binary `0L/1L/2+L` pixel-hole walls with continuous signed winding, soft loop closure, and physical millimeter scale stratification (`TINY / CORE / TALL / WIDE`), so a $345^\circ$ slightly-open `'o'` merges naturally with a $360^\circ$ closed `'o'`.
+   - **Post-Scaled Joint Feature Space**: Combines kinematic ductus descriptors, logarithmic millimeter dimensions, and **16-D PCA of 768-D Meta DINOv2 ViT** embeddings (weighted *after* `StandardScaler`).
+   - **Fisher Modal Separation + Kneedle Rate-Distortion Elbow**: Expands Ward dendrograms across strata in decreasing order of the dimensionless Fisher separation-to-dispersion ratio $\rho = \|\mu_L - \mu_R\|_2 / \sigma_{\text{within}}$, selecting $K^*$ automatically at the Kneedle maximum-curvature inflection point of $\text{WCSS}(K)/\text{TSS}$ with a Generative Substitutability Gate (`_apply_generative_forger_gate`).
 
 ---
 
@@ -374,11 +372,11 @@ Every execution of `scripts/build_dynamic_grand_explorer.py` dynamically recompu
 
 > [!IMPORTANT]
 > **Scientific Honesty & Open-Source SOTA Positioning**:
-> 1. **Clean-Room Native Implementations**: `GenerativeTypewriterDecomposer` is a native deterministic Python/CPU implementation inspired by *The Learnable Typewriter* (`ysig/learnable-typewriter`) using loop-stratified visual sprite clustering and Viterbi MDL decoding (external deep repositories such as `google-research/inksight`, `hzwer/Stroke-basedCharacterReconstruction`, and `monniert/dti-clustering` are referenced as architectural benchmarks; `InkSightAdapter` runs a deterministic topological fallback without external T5X weights).
+> 1. **Production Neural + Kinematic Engines**: Stage 1 (`RectoVersoBleedRemover` + self-supervised `NeuralHistoricalBinarizer` U-Net v4) and Stage 2 (`ForgerWordDecomposer` / `ForgerWordEngine` `forger_bezier_mm_v6`) are clean-room native Python/PyTorch implementations. Stage 3 integrates **actual trained `ysig/learnable-typewriter` (`model_best.pth`) checkpoints** (trained blind on Colab T4 GPU via `notebooks/VoynichDuctus_Official_Learnable_Typewriter_Colab.ipynb` and inferred locally via `scripts/run_learnable_typewriter_stage3.py`), alongside our lightweight CPU-native PyTorch `DifferentiableTypewriter`.
 > 2. **100% Physical Millimeter Calibration**: All paleographic thresholds derive strictly from physical codex heights (`225 mm` for Beinecke MS 408, `350 mm` for *Codex Seraphinianus*, `280 mm` for BnF Gallica) via `MetricScaleCalibration`—zero pixel thresholds.
 > 3. **Zero Translation Claims**: `VoynichDuctus` makes **no translation or decipherment claims**, providing strictly measurable geometric and information-theoretic metrics.
 
-### B. Principal Quantitative Results (Closed-Loop Stage 3 Benchmark)
+### B. Principal Quantitative Results (Forger Closed-Loop & Official Learnable Typewriter)
 
 Measured on the 11-page HD verification batch (`5` Voynich folios · `6` Seraphinianus plates) via `scripts/measure_stage3_reconstruction.py` and `ClosedLoopStage3Refiner`:
 
@@ -397,44 +395,46 @@ Measured on the 11-page HD verification batch (`5` Voynich folios · `6` Seraphi
 
 ![Official ysig/learnable-typewriter Emergent 55-Sprite Voynich Alphabet](docs/images/15_learnable_typewriter_voynich_alphabet.png)
 
+*Figure 8A — **Official `ysig/learnable-typewriter` (T4 GPU, 225 Voynich folios)**: 55/56 active whole-character U-Net sprites discovered blindly from Neural Ink U-Net v4 line strips (`H=64`, `pooling_on_width=8`, `56×44` sprites, zero EVA labels).*
+
 ![Official ysig/learnable-typewriter Color-Coded Voynich Line Reconstructions](docs/images/16_learnable_typewriter_voynich_reconstructions.png)
+
+*Figure 8B — **Color-coded Voynich line reconstructions** showing individual emergent sprite placements across full lines.*
 
 ![Official ysig/learnable-typewriter Emergent 36-Sprite Codex Seraphinianus Cursive Alphabet](docs/images/17_learnable_typewriter_seraphinianus_alphabet.png)
 
-#### Voynich Ink Separation Benchmark: Optical Deconvolution vs. Self-Supervised Neural Ink U-Net
-
-To directly attack the *garbage in, garbage out* parchment-contrast bottleneck on Voynich (`src/voynich_ductus/ingestion/ink_separation.py`, `scripts/benchmark_ink_separation.py`), we benchmarked **Beer-Lambert 3-Pigment Optical Deconvolution** against a **Self-Supervised Residual U-Net (`NeuralHistoricalBinarizer`)** trained on real Voynich parchment/stain/botanical-leaf patches composited with faded iron-gall strokes (`alpha = 0.14–0.46`, zero human labels):
-
-![Voynich Ink Separation Benchmark](docs/images/14_voynich_ink_separation_benchmark.png)
-
-*Figure 3E — **4-Way Voynich Ink Separation (`f1r`, `f2r`, `f3r L10_W00`)**: Pure optical color deconvolution fails on brown parchment stains (same absorption spectrum as iron-gall ink) and erases brown ink over green leaves, whereas the **Self-Supervised Neural Ink U-Net** (Column 4) turns faded Voynich folios into **crisp jet-black ink on pure white background** (`-36%` spurious Stage 2 strokes on `f1r`: `388 → 249`), cleanly erasing both parchment grain and the green verso leaf behind `f3r L10_W00` in ~`3 s/folio` on CPU.*
+*Figure 8C — **Official `ysig/learnable-typewriter` (T4 GPU, 326 Codex Seraphinianus pages)**: 36/36 active cursive sprites discovered blindly from pure cursive line strips (`153,884` Stage 3 placements).*
 
 ![Piste 1 — Differentiable Learnable Typewriter Emergent Voynich Sprites](docs/images/12_learnable_typewriter_sprites.png)
 
-*Figure 3D — **Piste 1 (`DifferentiableTypewriter`, PyTorch, 25 Voynich folios / `6,589` words)**: Top emergent Voynich grayscale sprites learned end-to-end with 5-position vertical STN shift (`±4 px`) and binary sharpness regularization (zero binarization, zero skeletonization, zero EVA). Reaches **`52.16%`** whole-word IoU (`87.44%` Recall, `15.53 dB` PSNR) across 25 folios on CPU — ready to scale to 50–225 folios on a free Nvidia T4 GPU via the **[`Open in Colab`](https://colab.research.google.com/github/silveremartin-dev/VoynichDuctus/blob/main/notebooks/VoynichDuctus_Learnable_Typewriter_Colab.ipynb)** notebook.*
+*Figure 8D — **Piste 1 Native PyTorch `DifferentiableTypewriter` (CPU, 25 Voynich folios / `6,589` words)**: Top emergent grayscale sprites learned end-to-end with 5-position vertical STN shift (`±4 px`) and binary sharpness regularization (zero binarization, zero EVA), reaching **`52.16%`** whole-word IoU (`87.44%` Recall, `15.53 dB` PSNR) — also runnable on GPU via [`Open in Colab (Native)`](https://colab.research.google.com/github/silveremartin-dev/VoynichDuctus/blob/main/notebooks/VoynichDuctus_Learnable_Typewriter_Colab.ipynb).*
 
 ![Piste 1 — Differentiable Learnable Typewriter Voynich f1r Reconstructions](docs/images/13_learnable_typewriter_reconstructions.png)
 
-### C. Honest Scientific Self-Critique (What Worked, What Failed & Future Directions)
+*Figure 8E — **Piste 1 Native PyTorch `DifferentiableTypewriter`** word-level grayscale reconstructions on Voynich `f1r`.*
 
-As an open-source experimental laboratory, `VoynichDuctus` prioritizes **scientific honesty over cherry-picked metrics**. Below is a candid assessment of what genuinely succeeded, where the current pipeline still falls short, and what architectural changes are required next:
+### C. Honest Scientific Self-Critique & Roadmap
+
+As an open-source experimental laboratory, `VoynichDuctus` prioritizes **scientific honesty over cherry-picked metrics**. Below is a candid assessment of what genuinely succeeded, what remains challenging, and the next concrete engineering milestones:
 
 #### What Worked Well
-1. **Codex Seraphinianus Stage 2 & Stage 3**: Removing the arbitrary 140-point cap in favor of arc-length-proportional sampling, replacing arbitrary Eulerian turns with tangent-continuous Hierholzer crossing traversal, and applying `2×` bicubic upscaling on low-DPI (`< 9 px/mm`) crops made Stage 2 cursive ductus virtually faithful to Serafini's hand (including complex figure-8 `L+Z` loops). Adding Closed-Loop Level A + Level B lifted whole-word Stage 3 IoU by **+50% relative (`29.35% → 43.99%`)**, yielding visually recognizable canonical text.
-2. **100% Folio-Agnostic Automation & Physical-mm Calibration**: Automatic 90° upright orientation redressment (e.g., sideways landscape scans like `serafini_p012`), millimeter-calibrated thresholds (`MetricScaleCalibration`), and zero per-folio special cases make the pipeline genuinely script-agnostic.
-3. **Clean-Room Discipline & Anti-Circularity**: Rewriting the core pipeline to eliminate contradictory post-passes and blurry `24×24` EM stamp overwrites cut ~74% of dead/redundant code while keeping 100% of clustering and ductus extraction blind to EVA/Currier/v101 labels.
+1. **Recto/Verso Bleed Subtraction + Self-Supervised Neural Ink U-Net v4**: Solved the upstream parchment-stain and green-leaf show-through bottleneck on Voynich (zero human masks): `f1r` Stage 3 whole-word IoU rose to **`63.95%`** (`77.53%` Recall / `78.20%` Precision), Token/Char ratio dropped from **`1.99× → 1.47×`**, `29.6k` bleed/noise artifacts were eliminated across all 225 folios, and `f3r L10_W00` dropped from `16` raw glyphs to `8` clean glyphs with zero green-leaf hallucinations.
+2. **Official `ysig/learnable-typewriter` Whole-Character Convergence**: Feeding crisp `Neural Ink U-Net v4` strips (`~0.98` contrast) with calibrated `H=64`, `pooling_on_width=8`, `56×44` sprites, and `color=0.04` eliminated the "Lego collapse" and converged to **55/56** active Voynich sprites (`133,059` placements across 225 folios) and **36/36** active Codex Seraphinianus cursive sprites (`153,884` placements across 371 pages), unified with physical-mm calligraphic SVGs via `LearnableTypewriterAlphabetBuilder`.
+3. **Codex Seraphinianus Stage 2 & Stage 3**: Arc-length-proportional sampling, tangent-continuous Hierholzer crossing traversal, `2×` bicubic upscaling on `< 9 px/mm` crops, and Piste 3 plugged-loop recovery made Stage 2 cursive ductus faithful to Serafini's hand, while Closed-Loop Level A + B lifted Forger Stage 3 IoU from **`29.35% → 42.62%`**.
+4. **100% Folio-Agnostic Automation & Anti-Circularity**: Automatic 90° upright orientation redressment, millimeter-calibrated thresholds (`MetricScaleCalibration`), and strict EVA-blind execution across Stages 1–3 keep the laboratory script-agnostic and free of transliteration circularity.
 
-#### What Did Not Work (Honest Limitations)
-1. **Voynich Stage 3 Still Falls Short of Human-Grade Paleography**: Despite a `+12.81 pt` IoU gain (`44.79% → 57.60%`) from closed-loop registration, Voynich Stage 3 retro-writing remains visibly noisy compared to a skilled human transcription. The root cause is upstream: **parchment stains, iron-gall fading, and heavy verso show-through** still leak into Stage 1 word envelopes on degraded lines (visible in Figure 3B, line 1), generating spurious micro-strokes that fragment words.
-2. **Voynich Over-Segmentation & EVA `'o'` Majority Bias**: On `f1r`, the pipeline extracts `~6.95` glyphs/word (and `~2.1×` on the first 30 words including noisy header/margin boxes) versus `~5.0–5.5` EVA characters/word. Because reference EVA alignment is positional and lacks a 1-to-1 uniqueness constraint, frequent characters like `'o'` win majority vote across split or impure clusters.
-3. **Plugged Low-DPI Loops Flatten to Bars (e.g., Seraphinianus `G24`)**: When tiny `~1.0 mm` double-`'e'` loops (`6–7 px` tall at `6.3 px/mm`) have zero interior white pixels in the raw scan, any medial-axis skeletonizer mathematically reduces the filled ink blob to a flat horizontal bar with tiny pruned spurs—causing `G24` to group plugged `'ee'` pairs together with genuinely flat strokes.
-4. **Open-Loop Dictionary Induction Precedes Level B Viterbi**: Because our Viterbi DP (Level B) currently runs *after* open-loop clustering with fixed templates rather than jointly updating templates by gradient descent, it improves `47` Voynich words and `3` Seraphinianus words rather than re-discovering a cleaner minimal alphabet from scratch.
+#### Remaining Limitations (Honest Assessment)
+1. **Reference EVA Alignment Still Uses Greedy Majority Voting**: When cross-checking emergent `Gxx` alphabets against external EVA/Voynichese corpora downstream, positional majority voting lacks a 1-to-1 global sequence constraint, allowing high-frequency characters (`o`, `e`) to absorb impure or ligature clusters.
+2. **Stage 2 Kinematics and Stage 3 Learned Sprites Are Coupled Sequentially, Not Jointly**: `LearnableTypewriterAlphabetBuilder` vectorizes learned Stage 3 sprites into physical-mm Bézier ductus post-hoc, whereas true joint differentiable optimization of pen trajectories and sprite templates remains future work.
+3. **Extreme Non-Linear Layouts (Astronomical Diagrams, Rosettes & Circular Labels)**: Line-strip extraction works cleanly on prose/herbal/pharmaceutical/recipe folios, while radial/circular Voynich labels (`f67r–f73v`, `f86v`) still rely primarily on word-level Forger envelopes rather than curved baseline unwrapping.
+4. **Live Explorer Auto-Stats Scope**: `scripts/build_dynamic_grand_explorer.py` auto-syncs Forger v6 full-codex counts (`49` Voynich / `52` Seraphinianus archetypes) into Section 9.A, while Stage 3 `ysig/learnable-typewriter` sprite counts (`55` / `36`) are tracked in `<ms>_lt_catalogue.json` and Section 9.B.
 
-#### Concrete Paths for Future Improvement
-- [ ] **1. End-to-End Differentiable Template Learning (*The Learnable Typewriter* / DTI-Sprites)**: Replace open-loop Ward clustering + post-hoc Viterbi with joint gradient-based optimization of canonical glyph sprites, affine warps, and word-level sequence decoding directly on raw grayscale word images (no binarization or skeletonization bottleneck).
-- [ ] **2. Recto/Verso Show-Through Subtraction & Multispectral Ink Separation**: Register each folio's verso scan (flipped horizontally) against its recto to mathematically subtract bleed-through ink before Stage 1 word envelope extraction on Voynich.
-- [ ] **3. External Contour & Curvature Loop Recovery**: Detect plugged cursive loops (`G24`) from outer ink-silhouette convexity defects and local width modulation rather than relying solely on interior white holes in the medial axis.
+#### Scientific & Engineering Roadmap
+- [x] **1. End-to-End Differentiable Template Learning (*The Learnable Typewriter*)**: Deployed official `ysig/learnable-typewriter` (T4 GPU, `55/56` Voynich + `36/36` Seraphinianus sprites, `286,943` total Stage 3 placements) + CPU-native PyTorch `DifferentiableTypewriter`.
+- [x] **2. Recto/Verso Show-Through Subtraction & Neural Ink Separation**: Deployed `RectoVersoBleedRemover` + self-supervised `NeuralHistoricalBinarizer` U-Net v4 with 8-connected hysteresis tail preservation across all 225 Voynich folios.
+- [x] **3. External Contour & Plugged-Loop Recovery (Piste 3)**: Integrated contour/curvature plugged-loop recovery for low-DPI cursive loops on Codex Seraphinianus.
 - [ ] **4. Optimal-Transport / 1-to-1 Hungarian Alignment for Reference Diagnostics**: Replace greedy per-cluster majority voting with sequence-level edit-distance / Hungarian matching when cross-checking emergent `Gxx` alphabets against external EVA/Voynichese corpora.
+- [ ] **5. Radial/Curved Baseline Unwrapping & Unified Live Diagnostics**: Extend line-strip extraction to circular astronomical/rosette diagrams (`f67r–f73v`) and add Stage 3 `ysig/learnable-typewriter` `Gxx` token streams directly into `BenchmarkSuite` auto-synced diagnostics.
 
 ---
 
@@ -524,13 +524,18 @@ python scripts/build_dynamic_grand_explorer.py --skip-catalogue
 # 3. Full-codex resumable Forger regeneration (all 225 Voynich + 352 Seraphinianus pages)
 python scripts/run_full_codex_forger.py --workers 2
 
-# 4. Measure Stage 3 whole-word IoU / Recall / Precision benchmark
+# 4. Stage 3 Official ysig/learnable-typewriter line export & local model_best.pth inference
+python scripts/export_learnable_typewriter_datasets.py
+python scripts/run_learnable_typewriter_stage3.py --manuscript voynich --all
+python scripts/run_learnable_typewriter_stage3.py --manuscript seraphinianus --all
+
+# 5. Measure Stage 3 whole-word IoU / Recall / Precision benchmark
 python scripts/measure_stage3_reconstruction.py
 
-# 5. Run the standalone information-theoretic diagnostics benchmark (H1, H2, Hurst DFA, LZMA, Markov)
+# 6. Run the standalone information-theoretic diagnostics benchmark (H1, H2, Hurst DFA, LZMA, Markov)
 python scripts/run_comprehensive_diagnostics.py
 
-# 6. Repackage GitHub-safe (< 85 MB) release archives into releases/dataset_zips/
+# 7. Repackage GitHub-safe (< 85 MB) release archives into releases/dataset_zips/
 python scripts/package_dataset_releases.py
 ```
 
@@ -553,31 +558,39 @@ VoynichDuctus/
 ├── launch_explorer.bat              # 1-click launcher for the interactive Grand Glyph Explorer
 ├── pyproject.toml                   # Package configuration & entry points
 ├── docs/
-│   ├── images/                      # High-resolution screenshots of the Grand Glyph Explorer UI
-│   ├── PALEOGRAPHIC_CLUES_AND_DUCTUS_GUIDE.md  # Unified paleographic synthesis & complete v4 model specification
+│   ├── images/                      # High-resolution screenshots & benchmark figures
+│   ├── PALEOGRAPHIC_CLUES_AND_DUCTUS_GUIDE.md  # Unified paleographic synthesis & complete v6 Forger specification
 │   └── PROJECT_STATUS_REPORT.md                # Architecture, module inventory & CLI operations guide
+├── notebooks/
+│   ├── VoynichDuctus_Official_Learnable_Typewriter_Colab.ipynb  # Official ysig/learnable-typewriter T4 GPU training
+│   └── VoynichDuctus_Learnable_Typewriter_Colab.ipynb           # Native PyTorch DifferentiableTypewriter Colab
 ├── data/
 │   ├── raw/                         # TIER 1: Immutable Raw Inputs (Scans & Rosetta XML annotations)
-│   ├── intermediate/                # TIER 2: Neural checkpoints (.pt), SIFT/RANSAC matrices & diagnostics
+│   ├── intermediate/                # TIER 2: Neural checkpoints (.pt/.pth), SIFT/RANSAC matrices & LT datasets
 │   ├── processed/                   # TIER 3: User-Facing Deliverables
 │   │   └── atlas_dataset/           # grand_glyph_explorer.html + Voynich (225) & Seraphinianus (371) JSON/SVG
 │   └── cache/                       # TIER 4: Ephemeral IIIF & test caches
 ├── releases/
-│   └── dataset_zips/                # 14 GitHub-safe partitioned coordinate archives (< 100 MB each)
+│   └── dataset_zips/                # GitHub-safe partitioned coordinate & scan archives (< 100 MB each)
 ├── scripts/
+│   ├── run_forger_workbench.py                 # Fast 11-page HD Forger workbench (5 Voynich + 6 Seraphinianus)
+│   ├── run_full_codex_forger.py                # Full-codex resumable Forger pipeline (225 + 352 pages)
+│   ├── export_learnable_typewriter_datasets.py # Exports clean H=64 line strips for ysig/learnable-typewriter
+│   ├── run_learnable_typewriter_stage3.py      # Direct local model_best.pth Stage 3 inference & SVG vectorization
 │   ├── build_dynamic_grand_explorer.py         # Rebuilds emergent alphabets, live stats, README & HTML Explorer
 │   ├── generate_full_glyph_corpus_and_explorer.py # Full HD extraction & interactive Explorer UI generator
 │   ├── run_comprehensive_diagnostics.py        # Computes H1, H2, Hurst DFA, LZMA & Markov benchmarks
+│   ├── unpack_dataset.py / package_dataset_releases.py # Release archive unpacker & packager
 │   └── gcp/                                    # Serverless Google Cloud Run / Spot VM batch infrastructure
 ├── src/voynich_ductus/
-│   ├── ingestion/                   # MetricScaleCalibration, IIIFClient, Binarizer, SpatialWordPartitioner
-│   ├── vectorizer/                  # CalligraphicVectorizer (Quill-Bernoulli mm), JunctionResolver, VectorExporter
-│   ├── embeddings/                  # GenerativeTypewriterDecomposer, WordScribalEncoder, GeometricFeatureExtractor
-│   ├── clustering/                  # GlyphCatalogue (Kneedle-Fisher natural emergence), CorpusCorrespondenceMatcher
-│   ├── diagnostics/                 # ShannonEntropy, LongRangeMemory (DFA), Compressibility, MarkovAutomaton
+│   ├── ingestion/                   # MetricScaleCalibration, RectoVersoBleedRemover, NeuralHistoricalBinarizer (U-Net v4), Binarizer, SpatialWordPartitioner
+│   ├── vectorizer/                  # ForgerWordEngine, CalligraphicVectorizer (40° Quill / Cursive Ribbon), JunctionResolver, VectorExporter
+│   ├── embeddings/                  # ForgerWordDecomposer (v6), WordScribalEncoder, GeometricFeatureExtractor, DINOv2EmbeddingEngine
+│   ├── clustering/                  # LearnableTypewriterAlphabetBuilder, ForgerGlyphComposer, GlyphCatalogue, ClosedLoopStage3Refiner, CorpusCorrespondenceMatcher
+│   ├── diagnostics/                 # ShannonEntropy, LongRangeMemory (DFA), Compressibility, MarkovAutomaton, BenchmarkSuite
 │   ├── generators/                  # TimmSelfCitationGenerator, RuggCardanGenerator, BaselineGenerator
-│   └── models/                      # MedievalScribalTrainer (BnF Gallica neural benchmark)
-└── tests/                           # 16 comprehensive unit & integration test modules
+│   └── models/                      # DifferentiableTypewriter (PyTorch Piste 1), MedievalScribalTrainer (BnF Gallica)
+└── tests/                           # Deterministic unit & integration test suite (76 tests)
 ```
 
 ---

@@ -20,7 +20,7 @@ For over a century, quantitative Voynich studies have relied on **manual ASCII t
 
 ## 2. Historical & Paleographic Grounding (Davis 2022; Layfield & Davis 2026)
 
-Recent paleographic scholarship—**Lisa Fagin Davis** (*Voynich Paleography*, VOY2022, CEUR Vol. 3313) and **Colin Layfield & Lisa Fagin Davis** (*Singulion Structure and the Voynich Manuscript*, *Digital Medievalist*, 2026), alongside syntheses on **Voynich.nu**—establishes four foundational physical facts integrated directly into `humanist_quill_mm_v4`:
+Recent paleographic scholarship—**Lisa Fagin Davis** (*Voynich Paleography*, VOY2022, CEUR Vol. 3313) and **Colin Layfield & Lisa Fagin Davis** (*Singulion Structure and the Voynich Manuscript*, *Digital Medievalist*, 2026), alongside syntheses on **Voynich.nu**—establishes four foundational physical facts integrated directly into `forger_bezier_mm_v6` (`humanist_quill_mm_v4`):
 
 1. **Fluent 15th-Century Italian Humanist Cursive**: Rather than stiff, broken Northern Gothic *Textualis*, Beinecke MS 408 exhibits a rapid, unhesitating early-15th-century humanist-influenced cursive written from left to right with near-zero erasures.
 2. **Single-Gesture Counter-Clockwise Loops & Unbroken `[n]` Finials**:
@@ -45,10 +45,10 @@ Digital manuscript scans vary from $\approx 6.3\text{ px/mm}$ (1600 px Seraphini
 | **Scale Stratification Bands** | `TINY` $\le 1.3\text{ mm}$, `CORE`, `TALL` $\ge 2.6\text{–}3.4\text{ mm}$, `WIDE` $\ge 2.4\text{–}3.4\text{ mm}$ | Prevents diacritics from clustering with minims, or minims with tall gallows. |
 | **Macro / Non-Scribal Ceiling** | $\text{span} > 15.0\text{ mm}$ | Flags decorative initials/frames (`is_macro_non_scribal=True`) without inflating virtual nib width beyond $0.92\text{ mm}$. |
 
-### Ink Pre-Processing, Recto/Verso Bleed Removal & Codex-Specific Profiles
+### Ink Pre-Processing, Recto/Verso Bleed Removal, Neural Ink U-Net v4 & Codex-Specific Profiles
 - **Folio-Agnostic Recto/Verso Show-Through Subtraction (`RectoVersoBleedRemover`)**: On double-sided parchment codices (Voynich MS), automatically discovers the opposite side (`fNr ↔ fNv`), aligns the horizontally-flipped verso via centroid-initialized ECC affine registration (`leaf_iou ≈ 0.98–0.99`), estimates vellum translucency $\hat{\alpha} \in [0.14, 0.52]$ under $D_{\text{obs}} = D_r + \alpha (G_\sigma * D_v)$, and lifts verso bleed-through back toward local parchment luminance while gating off strong recto ink strokes.
-- **Voynich Iron-Gall Black Top-Hat Filtering**: Operates on native HD (`~14 px/mm`, zero upscaling) blue+green luminance with a morphological *Black Top-Hat* (`~1.1 mm`) to suppress broad parchment stains while keeping interior loop bowls open.
-- **Seraphinianus Low-DPI Upscaling & Upright Redressment**: Automatically rotates sideways 90° plates upright, splits disjoint words (`≥ 1.15 mm` gap), and applies `2×` bicubic upscaling + unsharp contrast on crops with `< 9 px/mm` so tight cursive `'e'` eyes open cleanly before skeletonization.
+- **Self-Supervised Neural Ink U-Net v4 (`NeuralHistoricalBinarizer`)**: Takes a 4-channel tensor (`RGB + 21 px Black Top-Hat`) trained self-supervised on real Voynich parchment/stain/botanical-leaf patches composited with synthetic 40° beveled iron-gall strokes (`alpha = 0.14–0.46`, zero human masks), followed by **8-connected hysteresis tail preservation** (`prob ≥ 0.20` core anchor, `prob ≥ 0.045` connected halo) to produce pure `#FFFFFF` backgrounds and jet-black ink maps (`<fid>_neural_ink.png`) with zero green-leaf show-through and 100% preserved quill tails (*déliés*).
+- **Seraphinianus Low-DPI Upscaling, Upright Redressment & Piste 3 Plugged-Loop Recovery**: Automatically rotates sideways 90° plates upright, splits disjoint words (`≥ 1.15 mm` gap), applies `2×` bicubic upscaling + unsharp contrast on crops with `< 9 px/mm`, and recovers plugged low-DPI cursive loops from external silhouette convexity defects.
 - **Disjoint Spatial Word Partitioning (`SpatialWordPartitioner`)**: Geodesic Voronoi/watershed arbitration guarantees mutual spatial exclusivity across all words on a page ($M_{w_i} \cap M_{w_j} = \emptyset$, zero double-interpreted parchment).
 
 ---
@@ -87,12 +87,14 @@ Running `python scripts/autotune_ductus_loop.py --autotune` explores candidate p
 
 ## 6. Parameter-Free Emergent Alphabet, Forensic Profiling & Comparative Diagnostics
 
-1. **Kneedle-Fisher Emergent Alphabet (`GlyphCatalogue`) & Closed-Loop Stage 3 (`ClosedLoopStage3Refiner`)**: Post-`StandardScaler` fusion of kinematic ductus descriptors, logarithmic millimeter dimensions, continuous signed winding & soft loop closure (zero rigid `0L / 1L / 2+L` pixel-hole walls), and **16-D PCA of 768-D Meta DINOv2 ViT** embeddings stratified strictly by physical scale band (`TINY / CORE / TALL / WIDE`), selecting alphabet size $K^*$ automatically at the Kneedle curvature elbow with `48×48` consensus medoids. A subsequent **Closed-Loop Analysis-by-Synthesis** pass optimizes local `(dx, dy, sx, sy)` registration & conservative reassignment (`Level A`, `+8%` IoU guard) plus 1D horizontal Viterbi DP word re-segmentation (`Level B`, `+3%` monotonic whole-word IoU gate) while preserving 100% of Stage 2 strokes.
+1. **Stage 3 Emergent Alphabets (`LearnableTypewriterAlphabetBuilder` & `GlyphCatalogue`)**:
+   - **Official `ysig/learnable-typewriter` Stage 3 (`LearnableTypewriterAlphabetBuilder`)**: Trained blindly on clean `H=64` line strips (`pooling_on_width=8`, `56×44` sprites, `color=0.04`), discovering **55/56** active Voynich whole-character sprites (`133,059` placements across 225 folios) and **36/36** active Codex Seraphinianus cursive sprites (`153,884` placements across 371 pages), each vectorized into physical-millimeter Calligraphic Ductus and Euler-Bernoulli SVGs.
+   - **Kneedle-Fisher Kinematic Alphabet (`GlyphCatalogue`) & Closed-Loop Refinement (`ClosedLoopStage3Refiner`)**: Post-`StandardScaler` fusion of kinematic ductus descriptors, logarithmic millimeter dimensions, continuous signed winding & soft loop closure (zero rigid `0L / 1L / 2+L` pixel-hole walls), and **16-D PCA of 768-D Meta DINOv2 ViT** embeddings stratified strictly by physical scale band (`TINY / CORE / TALL / WIDE`), selecting alphabet size $K^*$ automatically at the Kneedle curvature elbow with `48×48` consensus medoids and Level A/B closed-loop refinement.
 2. **Automated Five-Scribe Forensic Profiler (`codicology.py`)**: `get_davis_scribe_attribution` maps every folio (`f1r`–`f116v`) to Scribes 1–5, while `extract_davis_scribal_forensics` measures `[n]` bottom turn angles and leftward finial reach, `[k]`/`[f]` lifted straight crossbar ratios vs. bowed bars, and §5.2 `bridge-gallows` ligatures ($H \ge 3.0\text{ mm}, W \ge 5.2\text{ mm}$).
-3. **Comparative Information-Theoretic Findings (`BenchmarkSuite`)**:
-   - **Voynich MS (5 HD folios)** exhibits structured conditional entropy ($H_1 \approx 5.52$, $H_2 \approx 4.84$) and persistent long-range recurrence memory ($H_{\text{DFA}} \approx 0.67$), clearly separated from uncorrelated uniform noise ($H_{\text{DFA}} \approx 0.47$, LZMA `0.63`).
-   - ***Codex Seraphinianus* (6 text pages)** exhibits $H_1 \approx 4.86$, $H_2 \approx 4.31$, and thematic recurrence ($H_{\text{DFA}} \approx 0.71$, LZMA `0.19`).
-   - *(Live synchronized corpus counts, Stage 3 IoU benchmarks, and honest scientific self-critique are maintained in Section 9 of [`../README.md`](../README.md).)*
+3. **Comparative Information-Theoretic Findings (`BenchmarkSuite`, Full-Codex Scope)**:
+   - **Voynich MS (225 HD folios, 37,601 words)** exhibits structured entropy ($H_1 = 5.31$, $H_2 = 5.09$), persistent long-range recurrence memory ($H_{\text{DFA}} = 0.590$), and moderate compressibility (`LZMA = 0.200`), clearly separated from uncorrelated uniform noise ($H_{\text{DFA}} = 0.220$, `LZMA = 0.580`).
+   - ***Codex Seraphinianus* (352 text pages, 71,800 words)** exhibits lower conditional entropy ($H_1 = 4.43$, $H_2 = 3.25$), strong thematic recurrence ($H_{\text{DFA}} = 0.820$), and high Markov predictability (`O1=40% / O2=41%`, `LZMA = 0.140`).
+   - *(Live auto-synchronized corpus counts, Stage 3 IoU benchmarks, and honest scientific self-critique are maintained in Section 9 of [`../README.md`](../README.md).)*
 
 ---
 

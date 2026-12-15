@@ -31,11 +31,12 @@ When interacting with or extending this codebase, all AI agents must adhere to t
    - Every regeneration or reprocessing of manuscript pages MUST dynamically rebuild **Unified Canonical Alphabets** and **`live_stats` (`BenchmarkSuite` + real page/word/glyph counts)** via `scripts/build_dynamic_grand_explorer.py` (which calls `rebuild_dual_catalogue_from_pages` + `compute_live_corpus_statistics`).
    - Never display hardcoded canonical counts, diagnostic metrics (`H1`, `H2`, `Hurst H`, `LZMA`), or extrapolated totals in `grand_glyph_explorer.html`. Every number shown in the Explorer or Help Guide must carry its exact corpus scope (e.g., *processed HD folios* vs *indexed dataset stubs* vs *seeded synthetic controls*), and archetype sample galleries (`max_samples=36`) must explicitly specify that instances are sorted by **ascending Euclidean distance to cluster medoid** (interleaved across processed folios).
 
-6. **Convergence Over Proliferation (Human-Grade Closed-Loop Goal)**:
+6. **Convergence Over Proliferation (Converged 3-Stage Architecture)**:
    - The strategic objective is **NOT** to accumulate redundant segmentation tabs or ductus engines indefinitely, nor to mimic manual human transliterations (like *Voynichese*, where a human intuited an alphabet and transcribed folios by hand).
-   - Multi-model exploration (`A / B / C / D`) exists strictly as a controlled experimental workbench to **identify and converge on ONE clearly superior pipeline** that automates what a skilled human paleographer does naturally across an entire unknown manuscript:
-     1. Starting from clean word envelopes, jointly leverage **visual glyph shape priors** (archetype dictionary matching, cf. *The Learnable Typewriter* / `ysig/learnable-typewriter`) and **kinematic stroke continuity** (ductus tracing / Bézier nib reconstruction) so that **stroke tracing informs ligature cutting and ligature cutting refines canonical archetypes**.
-     2. Consolidate the emergent alphabet globally across the full codex so rare allographs, cursive ligatures, and under-/over-segmented compounds are resolved statistically rather than by human intuition.
+   - The laboratory has converged on a single clean **3-Stage Architecture**:
+     1. **Stage 1 (Clean Ink Field)**: `RectoVersoBleedRemover` + self-supervised `NeuralHistoricalBinarizer` (U-Net v4 with 8-connected hysteresis tail preservation) on Voynich; upright redressment + `2×` low-DPI upscaling on Seraphinianus.
+     2. **Stage 2 (Scribal Kinematics)**: `ForgerWordEngine` + `CalligraphicVectorizer` (`forger_bezier_mm_v6`) + Euler-Bernoulli `JunctionResolver` strictly in physical millimeters.
+     3. **Stage 3 (Emergent Alphabet & Retro-Writing)**: Direct `ysig/learnable-typewriter` `model_best.pth` inference (`scripts/run_learnable_typewriter_stage3.py` + `LearnableTypewriterAlphabetBuilder`), complemented by `GlyphCatalogue` + `ClosedLoopStage3Refiner`.
 
 7. **100%-Coverage Emergent Retro-Transcription**:
    - Because every ink component inside every word is assigned to an emergent canonical archetype (`G01..Gnn`, zero unindexed ink), the system supports **automatic retro-transcription** of words and folios into their emergent token sequence (`G07·G01·G12`) and canonical medoid glyphs — providing a direct generative reconstruction check against the raw scan (and, on Voynich words, side-by-side comparison with `EVA / Currier / v101` word transcriptions without displaying redundant `Currier`/`v101` cards on individual glyph/archetype cards).
@@ -72,6 +73,8 @@ When interacting with or extending this codebase, all AI agents must adhere to t
 - **Key Classes**:
   - `MetricScaleCalibration` (`voynich_ductus.ingestion.metric_scale`): Converts between physical metric units (millimeters, tenths of a millimeter) and digital scan pixels across codices (Voynich Beinecke MS 408: 225 mm, Seraphinianus: 350 mm, Gallica: 280 mm). Guarantees scale-invariant thresholds for nib widths, dot impact footprints (diameter <= 0.55 mm / 5.5 dmm), min glyph extents (0.85 mm / 8.5 dmm), scale bands (`TINY <= 1.3 mm`, `CORE`, `TALL >= 2.6 mm`, `WIDE >= 2.4 mm`), and inter-word whitespace (1.1 mm).
   - `IIIFClient`: Handles Beinecke MS 408 native full-resolution IIIF master scans (`~2400–2500 x 3168–3390 px`, on-demand), standardizes folio IDs (e.g. `f001r`, `f067v2`).
+  - `RectoVersoBleedRemover` (`voynich_ductus.ingestion.recto_verso_bleed`): Folio-agnostic `r <-> v` ECC affine registration and vellum translucency estimation to subtract verso show-through before ink extraction.
+  - `NeuralHistoricalBinarizer` & `OpticalDensityDeconvolver` (`voynich_ductus.ingestion.ink_separation`): Self-supervised 4-channel Residual U-Net v4 (`RGB + 21 px Black Top-Hat`) with 8-connected hysteresis tail preservation (`<fid>_neural_ink.png`, pure `#FFFFFF` background, zero green-leaf show-through), plus Beer-Lambert 3-pigment optical deconvolution baseline.
   - `Binarizer`: Implements Sauvola ($k=0.2, R=128$, `4.1 mm` metric window) always on the **Natural** unenhanced grayscale scan, paired with **Local Ring-Contrast Cavity Recovery** (re-opening tight enclosed bowls such as `d`/`8` eyes despite optical ink bleed) and **Bounded 8-Connected Hysteresis** (`0.45 mm` tail halo) in `binarize_word_crop_hysteresis` — explicitly protecting interior closed holes (`core_holes`) so faint *déliés* tails are recovered outward without ever plugging `'o'/'a'/'d'` bowls (canvas `InkBoost` is display-only).
   - `LineSegmenter`: Projects profiles and connected components for line/word bounding boxes.
   - `SpatialWordPartitioner`: Guarantees strict disjoint spatial partitioning across all words on a page (zero shared parchment, Voronoi/watershed contested boundary arbitration).
@@ -88,7 +91,8 @@ When interacting with or extending this codebase, all AI agents must adhere to t
   - **Minimum Biomechanical Action & Hole-Safe Pressure Profiling**:
     - Built directly on the homotopy-preserving medial skeleton graph (preserving 100% of closed Euler loop cycles and stem-to-bowl Eulerian trails without artificial loop amputation), splicing `'3'`-shaped cusp tongues (`_splice_cusp_tongues`), chaining junctions when on-vellum bend cost in `mm` beats pen-lift cost $C_{\text{lift}} = 1.45\text{ mm}$, minimizing hand air-travel + anti-grain quill gouging across strokes, and inferring smooth muscular pressure $p(s)$ clamped outside interior loop cavities (`dist_to_hole`).
 - **Key Classes**:
-  - `CalligraphicVectorizer`: Direct 40° beveled quill Bézier silhouette fitter and single-stroke continuous cursive tracker.
+  - `ForgerWordEngine`: 1-pass continuous grayscale word-level Bézier pursuit (`forger_bezier_mm_v6`).
+  - `CalligraphicVectorizer`: Direct 40° beveled quill Bézier silhouette fitter and single-stroke continuous cursive tracker (with Piste 3 plugged-loop recovery).
   - `Skeletonizer`: Cython `skeletonize` + Euclidean distance transform for stroke width profiling (*plein/délié*), with `medial_axis` backwards compatibility.
   - `StrokeGraphExtractor`: Vectorized `cv2.filter2D` 8-connectivity degree maps to `NetworkX` graph isolating path segments between critical nodes (degree $\neq 2$).
   - `JunctionResolver`: Resolves crossing ambivalences via minimum bending energy (Euler-Bernoulli) and applies 15th-century right-handed scribal priors with the 1–4 stroke ceiling; generates the comparative **Euler-Bernoulli Skeleton Ductus** displayed alongside every glyph.
@@ -117,7 +121,10 @@ When interacting with or extending this codebase, all AI agents must adhere to t
   - **Live Counts & Multi-Folio Sampling (`max_samples=36`)**: Archetype counts reflect real observed occurrences across the active processed pages (zero extrapolated corpus totals). Up to **36 conformant instances sorted by ascending Euclidean distance to cluster medoid** (interleaved round-robin across processed folios) are embedded per archetype.
   - **Transliteration Cross-Referencing (`CorpusCorrespondenceMatcher`)**: On glyph/archetype views, displays `EVA` (morphological match) and `Voynichese 2014 XML` (empirical token-vote purity); `Currier` and `v101` are displayed exclusively at the **word transcription level** (`EVA · Currier · v101`) alongside the emergent retro-transcription sequence.
 - **Key Classes**:
-  - `GlyphClusterer` & `GlyphCatalogue`: Tripartite hybrid induction (Strict Topological Partitioning + DINOv2 16-D PCA & Kinematic Ductus Clustering + Consensus Medoid Verification + Unified Codex Catalogues).
+  - `LearnableTypewriterAlphabetBuilder`: Slices official `ysig/learnable-typewriter` `best_masks.png` (`56×44` tiles) and vectorizes every learned sprite (`55` Voynich / `36` Seraphinianus) into physical-millimeter Calligraphic Ductus and Euler-Bernoulli SVGs.
+  - `ForgerGlyphComposer`: Elementary Gesteme (`Mxx`) discovery, Occam's Razor benched-gallows disentanglement (`cth -> ch + t`), and spatial BPE/MDL glyph composition.
+  - `GlyphClusterer` & `GlyphCatalogue`: Continuous Bézier winding + DINOv2 16-D PCA & Kinematic Ductus clustering (Kneedle-Fisher emergence + Generative Substitutability Gate + `48×48` consensus medoids).
+  - `ClosedLoopStage3Refiner`: Level A local `(dx, dy, sx, sy)` affine registration & conservative reassignment + Level B 1D Viterbi DP word re-segmentation.
   - `StrokeTokenizer`: Generates unbiased token sequences (e.g. `G01-G04-G12`).
 
 ### 3.5 `diagnostics`
@@ -144,16 +151,16 @@ When interacting with or extending this codebase, all AI agents must adhere to t
 - **Key Classes**:
   - `GallicaManuscriptClient`: Standardizes Gallica ARK identifiers (`latin_6823` = `ark:/12148/btv1b6000517p`, `latin_6862` = `ark:/12148/btv1b84262821`, `francais_12322` = `ark:/12148/btv1b90610505`) and fetches IIIF plates.
   - `MedievalScribalTrainer`: Offline trainer (`scripts/train_on_gallica_pdfs.py`) for competitive neural models; runtime extraction applies deterministic geometric priors directly.
-  - `ComparativeVectorizerBenchmark`: Side-by-side evaluation suite benchmarking digital paleography paradigms (Physical Nib Model, Euler-Bernoulli Skeleton, Scribal Flow Net, DINOv2 ViT, Google InkSight).
+  - `DifferentiableTypewriter` (`voynich_ductus.models.learnable_typewriter`): Native PyTorch CPU/GPU differentiable sprite-slot typewriter (Piste 1 benchmark).
 
 ---
 
 ## 4. Guidelines for Future Agent Tasks
 
 ### When adding a new stroke extraction model:
-1. Wrap the inference logic inside `voynich_ductus.vectorizer.inksight_adapter` or create a sibling adapter class.
-2. Ensure it outputs standard stroke dictionaries containing `stroke_id`, `points: [(y, x, width)]`, and `order_index`.
-3. Add a corresponding unit test in `tests/test_vectorizer.py` and `tests/test_comparative_vectorizers.py`.
+1. Implement the extractor under `voynich_ductus.vectorizer` (alongside `ForgerWordEngine` and `CalligraphicVectorizer`).
+2. Ensure it outputs standard stroke dictionaries containing `stroke_id`, `points: [(y, x, width)]`, and `order_index` calibrated in physical millimeters via `MetricScaleCalibration`.
+3. Add a corresponding unit test in `tests/test_vectorizer.py`.
 
 ### When adding a new diagnostic metric:
 1. Place the estimator class in `voynich_ductus.diagnostics`.
